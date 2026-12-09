@@ -66,6 +66,8 @@ final class ArenaController: UIViewController {
     var resultOverlay:UIView?
     var recordKey:String {challenge.recordKey}
     var journey=WayfarerJournal.load()
+    var attire:WayfarerAttire = .origin
+    let attireKey="origin.wayfarer.attire.v1"
     var ambientClock:Float=0
     var ambientEmbers:[SCNNode]=[]
     var brazierFlames:[SCNNode]=[]
@@ -160,6 +162,8 @@ final class ArenaController: UIViewController {
         NotificationCenter.default.addObserver(self,selector:#selector(appDidResume),name:UIApplication.didBecomeActiveNotification,object:nil)
         lowPowerGraphics=UserDefaults.standard.bool(forKey:"origin.graphics.economy")
         applyGraphicsMode()
+        let saved=WayfarerAttire(rawValue:UserDefaults.standard.string(forKey:attireKey) ?? "") ?? .origin
+        equipAttire(saved.isUnlocked(in:journey) ? saved:.origin)
     }
     func buildWorld() {
         // The Ashen Threshold: a ruined circular sanctuary, built entirely in code.
@@ -458,17 +462,20 @@ final class ArenaController: UIViewController {
         menuOpen=true;joystick = .zero;guardHeld=false;guardRequested=false;pendingDodge=0;guardAge=99;attackBuffered=false;frameAccumulator=0
         arenaAudio.stopEffects()
         let menu=UIAlertController(title:"Soglia delle Ceneri",message:"Scegli una modalità. Le prove non contribuiscono al record del duello.",preferredStyle:.alert)
-        func add(_ title:String,_ action:@escaping ()->Void) {
+        func add(_ title:String,keepPaused:Bool=false,_ action:@escaping ()->Void) {
             menu.addAction(UIAlertAction(title:title,style:.default){[weak self] _ in
-                self?.menuOpen=false;action()
+                self?.menuOpen=keepPaused;action()
             })
         }
         add("Duello · "+challenge.title) {[weak self] in self?.selectMode(.duel)}
-        add("Prove della Soglia") {[weak self] in
+        add("Prove della Soglia",keepPaused:true) {[weak self] in
             DispatchQueue.main.asyncAfter(deadline:.now()+0.35){[weak self] in self?.openChallenges()}
         }
-        add("Diario del Viandante") {[weak self] in
+        add("Diario del Viandante",keepPaused:true) {[weak self] in
             DispatchQueue.main.asyncAfter(deadline:.now()+0.35){[weak self] in self?.openJournal()}
+        }
+        add("Guardaroba",keepPaused:true) {[weak self] in
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.35){[weak self] in self?.openAttire()}
         }
         add("Addestramento · bersaglio") {[weak self] in self?.selectMode(.dummy)}
         add("Addestramento · difesa") {[weak self] in self?.selectMode(.defense)}
@@ -498,7 +505,7 @@ final class ArenaController: UIViewController {
         }
     }
     func openChallenges() {
-        guard !menuOpen && resultOverlay==nil && presentedViewController==nil else{return}
+        guard resultOverlay==nil && presentedViewController==nil else{menuOpen=false;return}
         menuOpen=true;joystick = .zero;guardHeld=false;guardRequested=false;pendingDodge=0;frameAccumulator=0
         let message=ArenaChallenge.allCases.map { tier -> String in
             let best=max(0,UserDefaults.standard.integer(forKey:tier.recordKey))
@@ -520,8 +527,35 @@ final class ArenaController: UIViewController {
         alert.addAction(UIAlertAction(title:"Chiudi",style:.cancel){[weak self] _ in self?.menuOpen=false})
         present(alert,animated:true)
     }
+    func equipAttire(_ value:WayfarerAttire) {
+        guard value.isUnlocked(in:journey) else{return}
+        attire=value
+        UserDefaults.standard.set(value.rawValue,forKey:attireKey)
+        playerRig.applyAttire(value)
+        playerTrail.material.diffuse.contents=value.accent
+        playerTrail.reset()
+    }
+    func openAttire() {
+        guard resultOverlay==nil && presentedViewController==nil else{menuOpen=false;return}
+        menuOpen=true;joystick = .zero;guardHeld=false;guardRequested=false;pendingDodge=0;frameAccumulator=0
+        let details=WayfarerAttire.allCases.map { item -> String in
+            let status=item == attire ? "Indossato":(item.isUnlocked(in:journey) ? "Disponibile":item.requirement)
+            return item.title+" — "+status
+        }.joined(separator:"\n")
+        let alert=UIAlertController(title:"Guardaroba del Viandante",message:details+"\n\nSolo estetica: nessun bonus a danni, salute o stamina.",preferredStyle:.alert)
+        for item in WayfarerAttire.allCases {
+            let action=UIAlertAction(title:item.title,style:.default){[weak self] _ in
+                guard let self=self else{return}
+                self.equipAttire(item);self.menuOpen=false
+            }
+            action.isEnabled=item.isUnlocked(in:journey)
+            alert.addAction(action)
+        }
+        alert.addAction(UIAlertAction(title:"Chiudi",style:.cancel){[weak self] _ in self?.menuOpen=false})
+        present(alert,animated:true)
+    }
     func openJournal() {
-        guard !menuOpen && resultOverlay==nil && presentedViewController==nil else{return}
+        guard resultOverlay==nil && presentedViewController==nil else{menuOpen=false;return}
         menuOpen=true;joystick = .zero;guardHeld=false;guardRequested=false;pendingDodge=0;frameAccumulator=0
         let j=journey
         let lines=[
@@ -1304,6 +1338,19 @@ final class FighterRig {
     let trim:UIColor
     let sentinel:Bool
     let cape:WovenCape
+    private var clothMaterials:[SCNMaterial]=[]
+    private var armorMaterials:[SCNMaterial]=[]
+    private var trimMaterials:[SCNMaterial]=[]
+    private var visorMaterial:SCNMaterial?
+    func applyAttire(_ value:WayfarerAttire) {
+        guard !sentinel else{return}
+        for m in clothMaterials {m.diffuse.contents=value.cloth}
+        for m in armorMaterials {m.diffuse.contents=value.armor}
+        for m in trimMaterials {m.diffuse.contents=value.trim}
+        visorMaterial?.diffuse.contents=value.accent
+        visorMaterial?.emission.contents=value.accent
+        cape.setColor(value.cloth)
+    }
     let leather=UIColor(red:0.12,green:0.10,blue:0.09,alpha:1)
     let skin=UIColor(red:0.69,green:0.47,blue:0.32,alpha:1)
     init(owner:SCNNode,weapon:SCNNode,color:UIColor,sentinel:Bool=false) {
@@ -1342,6 +1389,7 @@ final class FighterRig {
         let eye=SCNBox(width:0.171,height:0.009,length:0.010,chamferRadius:0.003)
         let eyeNode=add(eye,to:head,at:SIMD3<Float>(0,0.047,-0.183),color:sentinel ? UIColor(red:1,green:0.43,blue:0.18,alpha:1):UIColor(red:0.45,green:0.80,blue:1,alpha:1))
         eyeNode.geometry?.firstMaterial?.emission.contents=eyeNode.geometry?.firstMaterial?.diffuse.contents
+        visorMaterial=eyeNode.geometry?.firstMaterial
         for side:Float in [-1,1] {
             _=plate(head,points:[[Double(side*0.12),0.12],[Double(side*0.17),0.06],[Double(side*0.12),-0.12],[Double(side*0.07),-0.065]],depth:0.028,z:-0.105,color:trim)
         }
@@ -1402,6 +1450,9 @@ final class FighterRig {
     }
     @discardableResult func add(_ g:SCNGeometry,to p:SCNNode,at pos:SIMD3<Float>,color:UIColor,metal:CGFloat=0)->SCNNode {
         let m=SCNMaterial();m.lightingModel = .physicallyBased;m.diffuse.contents=color;m.metalness.contents=metal;m.roughness.contents=metal>0 ? 0.37:0.62
+        if color.isEqual(cloth) {clothMaterials.append(m)}
+        else if color.isEqual(armor) {armorMaterials.append(m)}
+        else if color.isEqual(trim) {trimMaterials.append(m)}
         g.materials=[m];let n=SCNNode(geometry:g);n.simdPosition=pos;p.addChildNode(n);return n
     }
     @discardableResult func ellipsoid(_ p:SCNNode,_ pos:SIMD3<Float>,_ size:SIMD3<Float>,_ c:UIColor,_ metal:CGFloat=0)->SCNNode {
@@ -2033,6 +2084,7 @@ final class WovenCape {
         node.name=sentinel ? "Sentinel mantle":"Wayfarer mantle"
         rebuild()
     }
+    func setColor(_ value:UIColor){material.diffuse.contents=value}
     func update(dt:Float,gait:Float,turn:Float,dodge:Float?,reaction:Float) {
         let delta=max(0,min(0.05,dt))
         time=(time+delta).truncatingRemainder(dividingBy:120)
@@ -2207,4 +2259,72 @@ enum ArenaChallenge:String,CaseIterable {
     var poiseDelay:Float {switch self {case .standard:return 1.6;case .veteran:return 1.35;case .eclipse:return 1.1}}
     var poiseRegen:Float {switch self {case .standard:return 13;case .veteran:return 16;case .eclipse:return 20}}
     var breakDuration:Float {switch self {case .standard:return 1.65;case .veteran:return 1.42;case .eclipse:return 1.20}}
+}
+
+
+// Appearance-only rewards. All five palettes reuse the same rig and collision volumes.
+enum WayfarerAttire:String,CaseIterable {
+    case origin,ember,frost,obsidian,aurora
+    var title:String {
+        switch self {
+        case .origin:return "Viandante"
+        case .ember:return "Brace"
+        case .frost:return "Brina"
+        case .obsidian:return "Ossidiana"
+        case .aurora:return "Aurora"
+        }
+    }
+    var requiredSeal:String? {
+        switch self {
+        case .origin:return nil
+        case .ember:return "first"
+        case .frost:return "untouched"
+        case .obsidian:return "poise"
+        case .aurora:return "master"
+        }
+    }
+    var requirement:String {
+        guard let id=requiredSeal else{return "Disponibile"}
+        return "Sigillo: "+WayfarerJournal.sealName(id)
+    }
+    func isUnlocked(in journal:WayfarerJournal)->Bool {
+        guard let id=requiredSeal else{return true}
+        return journal.seals.contains(id)
+    }
+    var cloth:UIColor {
+        switch self {
+        case .origin:return UIColor(red:0.12,green:0.23,blue:0.36,alpha:1)
+        case .ember:return UIColor(red:0.42,green:0.12,blue:0.08,alpha:1)
+        case .frost:return UIColor(red:0.20,green:0.38,blue:0.49,alpha:1)
+        case .obsidian:return UIColor(red:0.12,green:0.09,blue:0.17,alpha:1)
+        case .aurora:return UIColor(red:0.12,green:0.35,blue:0.30,alpha:1)
+        }
+    }
+    var armor:UIColor {
+        switch self {
+        case .origin:return UIColor(red:0.39,green:0.47,blue:0.58,alpha:1)
+        case .ember:return UIColor(red:0.29,green:0.22,blue:0.20,alpha:1)
+        case .frost:return UIColor(red:0.68,green:0.77,blue:0.84,alpha:1)
+        case .obsidian:return UIColor(red:0.15,green:0.16,blue:0.21,alpha:1)
+        case .aurora:return UIColor(red:0.45,green:0.57,blue:0.52,alpha:1)
+        }
+    }
+    var trim:UIColor {
+        switch self {
+        case .origin:return UIColor(red:0.83,green:0.64,blue:0.32,alpha:1)
+        case .ember:return UIColor(red:0.86,green:0.43,blue:0.19,alpha:1)
+        case .frost:return UIColor(red:0.70,green:0.91,blue:1,alpha:1)
+        case .obsidian:return UIColor(red:0.61,green:0.43,blue:0.82,alpha:1)
+        case .aurora:return UIColor(red:0.91,green:0.78,blue:0.44,alpha:1)
+        }
+    }
+    var accent:UIColor {
+        switch self {
+        case .origin:return UIColor(red:0.45,green:0.80,blue:1,alpha:1)
+        case .ember:return UIColor(red:1,green:0.49,blue:0.19,alpha:1)
+        case .frost:return UIColor(red:0.61,green:0.93,blue:1,alpha:1)
+        case .obsidian:return UIColor(red:0.76,green:0.48,blue:1,alpha:1)
+        case .aurora:return UIColor(red:0.42,green:1,blue:0.71,alpha:1)
+        }
+    }
 }
