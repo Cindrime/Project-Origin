@@ -137,7 +137,7 @@ final class ArenaController: UIViewController {
         game.scene=scene;game.backgroundColor=UIColor(red:0.035,green:0.041,blue:0.075,alpha:1)
         game.antialiasingMode = .multisampling4X;game.preferredFramesPerSecond=60
         game.rendersContinuously=true
-        scene.fogStartDistance=25;scene.fogEndDistance=67;scene.fogColor=game.backgroundColor
+        scene.fogStartDistance=25;scene.fogEndDistance=67;scene.fogColor=game.backgroundColor ?? UIColor.black
         buildWorld()
         playerRig=FighterRig(owner:player,weapon:sword,color:UIColor(red:0.12,green:0.23,blue:0.36,alpha:1),sentinel:false)
         enemyRig=FighterRig(owner:enemy,weapon:foeSword,color:UIColor(red:0.37,green:0.10,blue:0.13,alpha:1),sentinel:true)
@@ -1331,7 +1331,16 @@ final class FighterRig {
     private var poseMode:Int = -1
     private var blendFrom:[simd_quatf]=[]
     private var blendHeight:Float=0, blendElapsed:Float=1, idleClock:Float=0
-    private var poseNodes:[SCNNode] {[pelvis,torso,head]+hips+knees+ankles+shoulders+elbows+hands}
+    private var poseNodes:[SCNNode] {
+        var nodes: [SCNNode] = [pelvis, torso, head]
+        nodes.append(contentsOf: hips)
+        nodes.append(contentsOf: knees)
+        nodes.append(contentsOf: ankles)
+        nodes.append(contentsOf: shoulders)
+        nodes.append(contentsOf: elbows)
+        nodes.append(contentsOf: hands)
+        return nodes
+    }
     func resetBlend(){poseMode = -1;blendFrom.removeAll();blendElapsed=1;idleClock=0}
     let cloth:UIColor
     let armor:UIColor
