@@ -27,6 +27,12 @@ final class ArenaController: UIViewController {
     var display:CADisplayLink?
     var previous:CFTimeInterval = 0
     var cameraYaw:Float = 0
+    var vx:Float = 0, vz:Float = 0, stride:Float = 0
+    var dodgeX:Float = 0, dodgeZ:Float = -1
+    var attackHeading:Float = 0
+    var combo = 0, attackBuffered = false
+    var attackButton:UIButton?, dodgeButton:UIButton?, guardButton:UIButton?
+    let feedback = UIImpactFeedbackGenerator(style:.light)
     let gold = UIColor(red:0.87,green:0.66,blue:0.32,alpha:1)
     let steel = UIColor(red:0.45,green:0.56,blue:0.70,alpha:1)
     override var prefersStatusBarHidden:Bool { true }
@@ -116,7 +122,7 @@ final class ArenaController: UIViewController {
                 _=part(SCNBox(width:0.12,height:1.04,length:0.045,chamferRadius:0.015),weapon,v(0,0.72,0),UIColor(white:0.83,alpha:1),0.9)
                 _=part(SCNPyramid(width:0.12,height:0.19,length:0.045),weapon,v(0,1.31,0),steel,0.8)
                 _=part(SCNBox(width:0.38,height:0.09,length:0.12,chamferRadius:0.03),weapon,v(0,0.21,0),gold,0.8)
-                weapon.eulerAngles.x = -1.6
+                weapon.eulerAngles.x = 1.25
             }
             limbs.append(arm)
         }
@@ -131,6 +137,15 @@ final class ArenaController: UIViewController {
         let stick=Joystick();stick.translatesAutoresizingMaskIntoConstraints=false;view.addSubview(stick)
         stick.changed={[weak self] p in self?.joystick=p}
         let attack=button("ATTACCO",#selector(attackPressed)), dodge=button("SCHIVA",#selector(dodgePressed)), block=button("PARA",nil), reset=button("↻",#selector(resetPressed))
+        attackButton=attack;dodgeButton=dodge;guardButton=block
+        styleCombat(attack, symbol:"sword", tint:UIColor(red:0.91,green:0.68,blue:0.30,alpha:1), diameter:88)
+        styleCombat(dodge, symbol:"figure.run", tint:UIColor(red:0.48,green:0.77,blue:1,alpha:1), diameter:66)
+        styleCombat(block, symbol:"shield.fill", tint:UIColor(red:0.73,green:0.65,blue:1,alpha:1), diameter:66)
+        attack.addTarget(self,action:#selector(attackPressed),for:.touchDown)
+        attack.removeTarget(self,action:#selector(attackPressed),for:.touchUpInside)
+        dodge.addTarget(self,action:#selector(dodgePressed),for:.touchDown)
+        dodge.removeTarget(self,action:#selector(dodgePressed),for:.touchUpInside)
+        feedback.prepare()
         block.addTarget(self,action:#selector(guardOn),for:.touchDown)
         block.addTarget(self,action:#selector(guardOff),for:[.touchUpInside,.touchUpOutside,.touchCancel])
         let safe=view.safeAreaLayoutGuide
@@ -138,9 +153,9 @@ final class ArenaController: UIViewController {
             hud.leadingAnchor.constraint(equalTo:safe.leadingAnchor,constant:12),hud.topAnchor.constraint(equalTo:safe.topAnchor,constant:8),hud.widthAnchor.constraint(equalToConstant:275),hud.heightAnchor.constraint(equalToConstant:54),
             hint.centerXAnchor.constraint(equalTo:safe.centerXAnchor),hint.topAnchor.constraint(equalTo:safe.topAnchor,constant:12),
             stick.leadingAnchor.constraint(equalTo:safe.leadingAnchor,constant:20),stick.bottomAnchor.constraint(equalTo:safe.bottomAnchor,constant:-14),stick.widthAnchor.constraint(equalToConstant:130),stick.heightAnchor.constraint(equalToConstant:130),
-            attack.trailingAnchor.constraint(equalTo:safe.trailingAnchor,constant:-14),attack.bottomAnchor.constraint(equalTo:safe.bottomAnchor,constant:-20),attack.widthAnchor.constraint(equalToConstant:92),attack.heightAnchor.constraint(equalToConstant:68),
-            dodge.trailingAnchor.constraint(equalTo:attack.leadingAnchor,constant:-10),dodge.bottomAnchor.constraint(equalTo:attack.bottomAnchor),dodge.widthAnchor.constraint(equalToConstant:80),dodge.heightAnchor.constraint(equalToConstant:56),
-            block.trailingAnchor.constraint(equalTo:attack.trailingAnchor),block.bottomAnchor.constraint(equalTo:attack.topAnchor,constant:-10),block.widthAnchor.constraint(equalToConstant:80),block.heightAnchor.constraint(equalToConstant:54),
+            attack.trailingAnchor.constraint(equalTo:safe.trailingAnchor,constant:-18),attack.bottomAnchor.constraint(equalTo:safe.bottomAnchor,constant:-27),attack.widthAnchor.constraint(equalToConstant:88),attack.heightAnchor.constraint(equalToConstant:88),
+            dodge.trailingAnchor.constraint(equalTo:attack.leadingAnchor,constant:-12),dodge.bottomAnchor.constraint(equalTo:attack.bottomAnchor,constant:4),dodge.widthAnchor.constraint(equalToConstant:66),dodge.heightAnchor.constraint(equalToConstant:66),
+            block.centerXAnchor.constraint(equalTo:attack.centerXAnchor),block.bottomAnchor.constraint(equalTo:attack.topAnchor,constant:-11),block.widthAnchor.constraint(equalToConstant:66),block.heightAnchor.constraint(equalToConstant:66),
             reset.trailingAnchor.constraint(equalTo:safe.trailingAnchor,constant:-12),reset.topAnchor.constraint(equalTo:safe.topAnchor,constant:8),reset.widthAnchor.constraint(equalToConstant:48),reset.heightAnchor.constraint(equalToConstant:44)
         ])
         let pan=UIPanGestureRecognizer(target:self,action:#selector(look(_:)));pan.maximumNumberOfTouches=1;game.addGestureRecognizer(pan)
@@ -151,12 +166,48 @@ final class ArenaController: UIViewController {
         b.layer.cornerRadius=22;b.layer.borderWidth=1;b.layer.borderColor=gold.cgColor;b.translatesAutoresizingMaskIntoConstraints=false
         if let action=action { b.addTarget(self,action:action,for:.touchUpInside) };view.addSubview(b);return b
     }
+    func styleCombat(_ b:UIButton,symbol:String,tint:UIColor,diameter:CGFloat) {
+        var config=UIButton.Configuration.plain()
+        config.title=b.title(for:.normal)
+        config.image=UIImage(systemName:symbol,withConfiguration:UIImage.SymbolConfiguration(pointSize:diameter>80 ? 27:22,weight:.semibold)) ?? UIImage(systemName:"bolt.fill")
+        config.imagePlacement = .top;config.imagePadding=4
+        config.baseForegroundColor=tint
+        config.contentInsets=NSDirectionalEdgeInsets(top:5,leading:3,bottom:5,trailing:3)
+        config.titleTextAttributesTransformer=UIConfigurationTextAttributesTransformer { incoming in
+            var out=incoming;out.font = .systemFont(ofSize:diameter>80 ? 11:10,weight:.heavy);return out
+        }
+        b.configuration=config
+        b.layer.cornerRadius=diameter/2;b.layer.borderWidth=1.6;b.layer.borderColor=tint.withAlphaComponent(0.85).cgColor
+        b.backgroundColor=UIColor(red:0.045,green:0.065,blue:0.13,alpha:0.92)
+        b.layer.shadowColor=tint.cgColor;b.layer.shadowOpacity=0.25;b.layer.shadowRadius=9;b.layer.shadowOffset = .zero
+        b.configurationUpdateHandler={ button in
+            UIView.animate(withDuration:0.10){button.transform=button.isHighlighted ? CGAffineTransform(scaleX:0.91,y:0.91):.identity
+                button.backgroundColor=button.isHighlighted ? tint.withAlphaComponent(0.35):UIColor(red:0.045,green:0.065,blue:0.13,alpha:0.92)
+            }
+        }
+    }
     @objc func look(_ g:UIPanGestureRecognizer) { cameraYaw -= Float(g.translation(in:game).x)*0.007;g.setTranslation(.zero,in:game) }
-    @objc func attackPressed(){ if !ended && attackTime<=0 && dodgeTime<=0 && stamina>=15 { attackTime=0.52;stamina-=15;hitDone=false } }
-    @objc func dodgePressed(){ if !ended && stamina>=22 && dodgeTime<=0 { dodgeTime=0.32;invulnerable=0.42;stamina-=22 } }
-    @objc func guardOn(){guardHeld=true}
+    @objc func attackPressed(){
+        guard !ended && dodgeTime<=0 && !guardHeld else{return}
+        if attackTime>0 { if attackTime<0.24 {attackBuffered=true};return }
+        guard stamina>=15 else{return}
+        let ex=enemy.position.x-player.position.x, ez=enemy.position.z-player.position.z
+        if hypot(ex,ez)<3.7 { heading=atan2(-ex,-ez) }
+        attackHeading=heading;attackTime=0.60;stamina-=15;hitDone=false
+        feedback.impactOccurred()
+    }
+    @objc func dodgePressed(){
+        guard !ended && stamina>=22 && dodgeTime<=0 else{return}
+        attackTime=0;attackBuffered=false;guardHeld=false
+        let speed=hypot(vx,vz)
+        dodgeX=speed>0.15 ? vx/speed : -sin(heading)
+        dodgeZ=speed>0.15 ? vz/speed : -cos(heading)
+        heading=atan2(-dodgeX,-dodgeZ)
+        dodgeTime=0.34;invulnerable=0.42;stamina-=22;feedback.impactOccurred()
+    }
+    @objc func guardOn(){if !ended && dodgeTime<=0 && attackTime<=0 {guardHeld=true;feedback.impactOccurred()}}
     @objc func guardOff(){guardHeld=false}
-    @objc func resetPressed(){hp=100;foeHP=100;stamina=100;ended=false;attackTime=0;dodgeTime=0;enemyAttack=1.5;invulnerable=0;player.position=v(0,0,3);enemy.position=v(0,0,-3);player.opacity=1;enemy.opacity=1;player.eulerAngles=v(0,0,0);enemy.eulerAngles=v(0,.pi,0);heading=0;hint.text="ORIGIN  /  ARENA"}
+    @objc func resetPressed(){hp=100;foeHP=100;stamina=100;ended=false;attackTime=0;dodgeTime=0;enemyAttack=1.5;invulnerable=0;player.position=v(0,0,3);enemy.position=v(0,0,-3);player.opacity=1;enemy.opacity=1;player.eulerAngles=v(0,0,0);enemy.eulerAngles=v(0,.pi,0);heading=0;vx=0;vz=0;stride=0;guardHeld=false;attackBuffered=false;combo=0;player.removeAllActions();enemy.removeAllActions();hint.text="ORIGIN  /  ARENA"}
     func distance()->Float { hypot(player.position.x-enemy.position.x,player.position.z-enemy.position.z) }
     func animate(_ limbs:[SCNNode],_ amount:Float,_ t:Float) {
         guard limbs.count==4 else{return}
@@ -167,17 +218,38 @@ final class ArenaController: UIViewController {
     @objc func tick(_ link:CADisplayLink) {
         let dt=Float(previous==0 ? 1.0/60 : min(0.05,link.timestamp-previous));previous=link.timestamp
         if !ended {
-            phase += dt*9
             let jx=Float(joystick.x), jy=Float(joystick.y)
             let mag=min(1,hypot(jx,jy))
-            let dx=jx*cos(cameraYaw)+jy*sin(cameraYaw),dz = -jx*sin(cameraYaw)+jy*cos(cameraYaw)
-            if mag>0.08 { heading=atan2(-dx,-dz) }
+            let input:Float=mag>0.10 ? (mag-0.10)/0.90:0
+            let ux=mag>0.10 ? jx/mag*input:0, uy=mag>0.10 ? jy/mag*input:0
+            let dx=ux*cos(cameraYaw)+uy*sin(cameraYaw),dz = -ux*sin(cameraYaw)+uy*cos(cameraYaw)
+            if attackTime>0 {heading=attackHeading}
+            else if dodgeTime<=0 && input>0 {heading=atan2(-dx,-dz)}
             var turn=heading-player.eulerAngles.y
-            turn=atan2(sin(turn),cos(turn));player.eulerAngles.y += turn*min(1,dt*14)
-            let speed:Float=guardHeld ? 1.5 : 3.8
-            if dodgeTime>0 { player.position.x -= sin(heading)*dt*9;player.position.z -= cos(heading)*dt*9;dodgeTime-=dt }
-            else {player.position.x += dx*speed*dt;player.position.z += dz*speed*dt}
-            clamp(player);animate(legs,mag*0.8,phase)
+            turn=atan2(sin(turn),cos(turn));player.eulerAngles.y += turn*(1-exp(-dt*(attackTime>0 ? 23:12)))
+            let speed:Float=guardHeld ? 1.45 : (attackTime>0 ? 0.75:3.8)
+            let blend:Float=1-exp(-dt*(input>0 ? 11:15))
+            vx+=(dx*speed-vx)*blend;vz+=(dz*speed-vz)*blend
+            if dodgeTime>0 {
+                let p=max(0,dodgeTime/0.34)
+                let burst:Float=4+7*sin(p * .pi)
+                player.position.x += dodgeX*dt*burst;player.position.z += dodgeZ*dt*burst
+                dodgeTime=max(0,dodgeTime-dt);vx=0;vz=0
+            } else {
+                if attackTime>0 && attackTime<0.39 && attackTime>0.25 {
+                    player.position.x -= sin(attackHeading)*dt*1.6
+                    player.position.z -= cos(attackHeading)*dt*1.6
+                }
+                player.position.x += vx*dt;player.position.z += vz*dt
+            }
+            clamp(player)
+            let actual=min(1,hypot(vx,vz)/3.8)
+            stride+=(actual-stride)*(1-exp(-dt*12))
+            phase+=dt*(2+stride*9)
+            animate(legs,stride*0.72,phase)
+            player.position.y=0.045*stride*(1-cos(phase*2))
+            if dodgeTime>0 {player.eulerAngles.x = -0.22*sin(dodgeTime/0.34 * .pi)}
+            else {player.eulerAngles.x *= exp(-dt*14)}
             invulnerable=max(0,invulnerable-dt)
             stamina=min(100,stamina+dt*(guardHeld ? 6:19))
             let ex=player.position.x-enemy.position.x,ez=player.position.z-enemy.position.z
@@ -189,31 +261,64 @@ final class ArenaController: UIViewController {
             } else {animate(foeLegs,0,phase)}
             clamp(enemy)
             if attackTime>0 {
-                attackTime-=dt
-                let progress=1-max(0,attackTime)/0.52
-                legs[3].eulerAngles=v(-1.3*sin(progress * .pi),0,1.7*cos(progress * .pi))
-                if progress>0.36 && !hitDone {
+                attackTime=max(0,attackTime-dt)
+                let progress=1-attackTime/0.60
+                let side:Float=combo%2==0 ? 1:-1
+                // The character faces local -Z. Positive shoulder pitch lifts the hand forward;
+                // the blade itself also points toward local -Z, not toward the back.
+                let wind:Float=progress<0.26 ? smooth(progress/0.26):1
+                let strike:Float=smooth((progress-0.26)/0.34)
+                let recovery:Float=smooth((progress-0.60)/0.40)
+                let envelope:Float=1-recovery
+                let yaw=side*(-1.05*wind+2.10*strike)*envelope
+                legs[3].eulerAngles=v(0.95*envelope,yaw,0.22*envelope)
+                sword.eulerAngles=v(1.25-0.60*envelope,0,0)
+                if progress>=0.46 && !hitDone {
                     hitDone=true
-                    let facing = (-sin(heading)*(-ex)-cos(heading)*(-ez))/dist
-                    if dist<2.8 && facing>0.05 {foeHP=max(0,foeHP-22);flash(enemy);enemy.position.x -= ex/dist*0.45;enemy.position.z -= ez/dist*0.45}
+                    let forwardX = -sin(player.eulerAngles.y), forwardZ = -cos(player.eulerAngles.y)
+                    let facing=(forwardX*(-ex)+forwardZ*(-ez))/dist
+                    if dist<2.55 && facing>0.40 {
+                        foeHP=max(0,foeHP-22);flash(enemy)
+                        enemy.position.x -= ex/dist*0.38;enemy.position.z -= ez/dist*0.38;feedback.impactOccurred()
+                    }
                 }
-            } else {legs[3].eulerAngles.z=0;if guardHeld {legs[3].eulerAngles.x = -1.15;legs[3].eulerAngles.z = -0.65}}
+                if attackTime<=0 {
+                    combo=(combo+1)%2
+                    if attackBuffered {attackBuffered=false;attackPressed()}
+                }
+            } else {
+                legs[3].eulerAngles.y=0;legs[3].eulerAngles.z=0
+                sword.eulerAngles.x=1.25
+                if guardHeld {
+                    legs[3].eulerAngles=v(1.05,0.25,-0.5)
+                    sword.eulerAngles.x=0.45
+                }
+            }
             if dist<2.35 {
                 enemyAttack-=dt
-                if enemyAttack<0.5 {foeLegs[3].eulerAngles.x = -1.2;foeLegs[3].eulerAngles.z = 0.9}
+                if enemyAttack<0.5 {
+                    let p=smooth(1-enemyAttack/0.5)
+                    foeLegs[3].eulerAngles=v(0.95, -0.9+1.8*p, 0.22)
+                    foeSword.eulerAngles.x=0.65
+                }
                 if enemyAttack<=0 {
                     enemyAttack=1.65
                     if invulnerable<=0 {let blocked=guardHeld && stamina>8;hp=max(0,hp-(blocked ? 3:14));if blocked{stamina-=8};flash(player)}
                 }
             } else {enemyAttack=min(1.65,enemyAttack+dt)}
-            if enemyAttack>=0.5 {foeLegs[3].eulerAngles.z=0}
+            if enemyAttack>=0.5 {foeLegs[3].eulerAngles.y=0;foeLegs[3].eulerAngles.z=0;foeSword.eulerAngles.x=1.25}
             if hp<=0 || foeHP<=0 {ended=true;hint.text=foeHP<=0 ? "VITTORIA — ↻ per riprovare":"SCONFITTA — ↻ per riprovare";let dead=foeHP<=0 ? enemy:player;dead.runAction(.rotateTo(x:CGFloat.pi/2,y:CGFloat(dead.eulerAngles.y),z:0,duration:0.4))}
         }
         let desired=v(player.position.x+sin(cameraYaw)*7,4.6,player.position.z+cos(cameraYaw)*7)
         let k=min(1,dt*6);camera.position.x+=(desired.x-camera.position.x)*k;camera.position.y+=(desired.y-camera.position.y)*k;camera.position.z+=(desired.z-camera.position.z)*k
         camera.look(at:v(player.position.x,1.15,player.position.z))
+        attackButton?.alpha=ended || stamina<15 ? 0.48:1
+        dodgeButton?.alpha=ended || stamina<22 ? 0.48:1
+        guardButton?.alpha=ended ? 0.48:1
+        guardButton?.layer.borderWidth=guardHeld ? 3:1.6
         hud.text=" VITA \(Int(hp))  |  ENERGIA \(Int(stamina))\n NEMICO \(Int(foeHP))"
     }
+    func smooth(_ value:Float)->Float {let t=max(0,min(1,value));return t*t*(3-2*t)}
     func flash(_ n:SCNNode){n.runAction(.sequence([.fadeOpacity(to:0.35,duration:0.07),.fadeOpacity(to:1,duration:0.12)]))}
 }
 final class Joystick:UIView {
