@@ -18,7 +18,10 @@ final class ArenaController: UIViewController {
     let scene = SCNScene()
     let player = SCNNode(), enemy = SCNNode(), camera = SCNNode()
     let sword = SCNNode(), foeSword = SCNNode()
-    var legs:[SCNNode] = [], arms:[SCNNode] = [], foeLegs:[SCNNode] = []
+    var playerRig:FighterRig!, enemyRig:FighterRig!
+    var enemyPhase:Float=0, enemyGait:Float=0
+    var playerReaction:Float=0, enemyReaction:Float=0
+    let attackDuration:Float=0.76
     let hud = UILabel(), hint = UILabel()
     var joystick = CGPoint.zero
     var hp:Float = 100, foeHP:Float = 100, stamina:Float = 100
@@ -31,8 +34,8 @@ final class ArenaController: UIViewController {
     var vx:Float = 0, vz:Float = 0, stride:Float = 0
     var dodgeX:Float = 0, dodgeZ:Float = -1
     var attackHeading:Float = 0
-    let dodgeDuration:Float = 0.38
-    let dodgeDistance:Float = 2.85
+    let dodgeDuration:Float = 0.52
+    let dodgeDistance:Float = 2.75
     let bodyRadius:Float = 0.43
     var dodgeElapsed:Float = 0
     var dodgeBackward=false
@@ -69,8 +72,8 @@ final class ArenaController: UIViewController {
         game.rendersContinuously=true
         scene.fogStartDistance=26;scene.fogEndDistance=65;scene.fogColor=game.backgroundColor
         buildWorld()
-        legs=character(player,color:UIColor(red:0.12,green:0.21,blue:0.35,alpha:1),weapon:sword)
-        foeLegs=character(enemy,color:UIColor(red:0.35,green:0.08,blue:0.12,alpha:1),weapon:foeSword)
+        playerRig=FighterRig(owner:player,weapon:sword,color:UIColor(red:0.12,green:0.23,blue:0.36,alpha:1))
+        enemyRig=FighterRig(owner:enemy,weapon:foeSword,color:UIColor(red:0.37,green:0.10,blue:0.13,alpha:1))
         scene.rootNode.addChildNode(player);scene.rootNode.addChildNode(enemy)
         player.position=v(0,0,3);enemy.position=v(0,0,-3);enemy.eulerAngles.y = .pi
         camera.camera=SCNCamera();camera.camera?.fieldOfView=65;camera.camera?.zFar=100
@@ -108,35 +111,6 @@ final class ArenaController: UIViewController {
             _=part(SCNSphere(radius:CGFloat(0.035+Double(i%3)*0.018)),root,v(cos(a)*r,y,sin(a)*r),UIColor(white:0.85,alpha:1),0,true)
         }
         _=part(SCNSphere(radius:3.3),root,v(-20,17,-34),UIColor(red:0.75,green:0.81,blue:1,alpha:1),0,true)
-    }
-    func character(_ p:SCNNode,color:UIColor,weapon:SCNNode)->[SCNNode] {
-        let skin=UIColor(red:0.72,green:0.52,blue:0.37,alpha:1)
-        _=part(SCNBox(width:0.68,height:0.76,length:0.39,chamferRadius:0.15),p,v(0,1.35,0),color,0.35)
-        _=part(SCNBox(width:0.52,height:0.29,length:0.36,chamferRadius:0.08),p,v(0,0.91,0),steel,0.65)
-        _=part(SCNSphere(radius:0.25),p,v(0,1.99,0),skin)
-        _=part(SCNSphere(radius:0.265),p,v(0,2.10,0),UIColor(white:0.13,alpha:1),0.4)
-        _=part(SCNBox(width:0.25,height:0.08,length:0.03,chamferRadius:0.01),p,v(0,2.01,-0.235),steel,0.8)
-        _=part(SCNBox(width:0.15,height:0.37,length:0.035,chamferRadius:0.025),p,v(0,1.43,-0.21),gold,0.7)
-        var limbs:[SCNNode]=[]
-        for side:Float in [-1,1] {
-            let leg=SCNNode();leg.position=v(side*0.19,0.89,0);p.addChildNode(leg)
-            _=part(SCNCapsule(capRadius:0.13,height:0.62),leg,v(0,-0.27,0),color)
-            _=part(SCNBox(width:0.28,height:0.25,length:0.38,chamferRadius:0.05),leg,v(0,-0.73,-0.06),steel,0.6)
-            limbs.append(leg)
-            let arm=SCNNode();arm.position=v(side*0.43,1.63,0);p.addChildNode(arm)
-            _=part(SCNSphere(radius:0.22),arm,v(0,0,0),steel,0.7)
-            _=part(SCNCapsule(capRadius:0.11,height:0.61),arm,v(0,-0.35,0),color,0.3)
-            _=part(SCNSphere(radius:0.13),arm,v(0,-0.68,0),steel,0.6)
-            if side==1 {
-                arm.addChildNode(weapon);weapon.position=v(0,-0.67,0)
-                _=part(SCNBox(width:0.12,height:1.04,length:0.045,chamferRadius:0.015),weapon,v(0,0.72,0),UIColor(white:0.83,alpha:1),0.9)
-                _=part(SCNPyramid(width:0.12,height:0.19,length:0.045),weapon,v(0,1.31,0),steel,0.8)
-                _=part(SCNBox(width:0.38,height:0.09,length:0.12,chamferRadius:0.03),weapon,v(0,0.21,0),gold,0.8)
-                weapon.eulerAngles.x = -1.25
-            }
-            limbs.append(arm)
-        }
-        return limbs
     }
     func makeHUD() {
         hud.textColor = .white;hud.font = .monospacedSystemFont(ofSize:16,weight:.semibold);hud.numberOfLines=2
@@ -179,11 +153,11 @@ final class ArenaController: UIViewController {
     @objc func look(_ g:UIPanGestureRecognizer) { cameraYaw -= Float(g.translation(in:game).x)*0.007;g.setTranslation(.zero,in:game) }
     @objc func attackPressed(){
         guard !ended && dodgeTime<=0 && !guardHeld else{return}
-        if attackTime>0 { if attackTime<0.24 {attackBuffered=true};return }
+        if attackTime>0 { if attackTime<0.30 {attackBuffered=true};return }
         guard stamina>=15 else{return}
         let ex=enemy.position.x-player.position.x, ez=enemy.position.z-player.position.z
         if hypot(ex,ez)<3.7 { heading=atan2(-ex,-ez) }
-        attackHeading=heading;attackTime=0.60;stamina-=15;hitDone=false;playerBlade=nil
+        attackHeading=heading;attackTime=attackDuration;stamina-=15;hitDone=false;playerBlade=nil
         feedback.impactOccurred()
     }
     @objc func dodgePressed(){
@@ -201,13 +175,8 @@ final class ArenaController: UIViewController {
     }
     @objc func guardOn(){if !ended && stamina>=8 && dodgeTime<=0 && attackTime<=0 {guardHeld=true;feedback.impactOccurred()}}
     @objc func guardOff(){guardHeld=false}
-    @objc func resetPressed(){hp=100;foeHP=100;stamina=100;ended=false;attackTime=0;dodgeTime=0;enemyAttack=1.5;invulnerable=0;player.position=v(0,0,3);enemy.position=v(0,0,-3);player.opacity=1;enemy.opacity=1;player.eulerAngles=v(0,0,0);enemy.eulerAngles=v(0,.pi,0);heading=0;vx=0;vz=0;stride=0;guardHeld=false;attackBuffered=false;combo=0;dodgeElapsed=0;enemySwinging=false;enemyHitDone=false;enemyHeading = .pi;playerBlade=nil;enemyBlade=nil;player.removeAllActions();enemy.removeAllActions();hint.text="ORIGIN  /  ARENA"}
+    @objc func resetPressed(){hp=100;foeHP=100;stamina=100;ended=false;attackTime=0;dodgeTime=0;enemyAttack=1.5;invulnerable=0;player.position=v(0,0,3);enemy.position=v(0,0,-3);player.opacity=1;enemy.opacity=1;player.eulerAngles=v(0,0,0);enemy.eulerAngles=v(0,.pi,0);heading=0;vx=0;vz=0;stride=0;guardHeld=false;attackBuffered=false;combo=0;dodgeElapsed=0;enemyPhase=0;enemyGait=0;playerReaction=0;enemyReaction=0;enemySwinging=false;enemyHitDone=false;enemyHeading = .pi;playerBlade=nil;enemyBlade=nil;player.removeAllActions();enemy.removeAllActions();hint.text="ORIGIN  /  ARENA"}
     func distance()->Float { hypot(player.position.x-enemy.position.x,player.position.z-enemy.position.z) }
-    func animate(_ limbs:[SCNNode],_ amount:Float,_ t:Float) {
-        guard limbs.count==4 else{return}
-        limbs[0].eulerAngles.x=sin(t)*amount;limbs[2].eulerAngles.x = -sin(t)*amount
-        limbs[1].eulerAngles.x = -sin(t)*amount*0.55;limbs[3].eulerAngles.x=sin(t)*amount*0.55
-    }
     func clamp(_ n:SCNNode){let r=hypot(n.position.x,n.position.z);if r>10.9{n.position.x *= 10.9/r;n.position.z *= 10.9/r}}
     func moveBody(_ node:SCNNode, dx:Float, dz:Float, other:SCNNode) {
         let steps=max(1,Int(ceil(hypot(dx,dz)/0.12)))
@@ -224,150 +193,133 @@ final class ArenaController: UIViewController {
             }
         }
     }
-    func aimBlade(_ weapon:SCNNode, owner:SCNNode, angle:Float, elevation:Float=0.12) {
-        guard let parent=weapon.parent else{return}
-        let local=owner.convertVector(v(sin(angle),elevation,-cos(angle)),to:parent)
-        let d=SIMD3<Float>(local.x,local.y,local.z)
-        if simd_length_squared(d)>0.00001 {
-            weapon.simdOrientation=simd_quatf(from:SIMD3<Float>(0,1,0),to:simd_normalize(d))
-        }
-    }
     func bladePose(_ weapon:SCNNode)->(SIMD3<Float>,SIMD3<Float>) {
         let a=weapon.convertPosition(v(0,0.25,0),to:nil)
         let b=weapon.convertPosition(v(0,1.40,0),to:nil)
         return (SIMD3<Float>(a.x,a.y,a.z),SIMD3<Float>(b.x,b.y,b.z))
     }
-    func bladeHits(_ current:(SIMD3<Float>,SIMD3<Float>), previous:(SIMD3<Float>,SIMD3<Float>)?, target:SCNNode)->Bool {
+    func bladeHits(_ current:(SIMD3<Float>,SIMD3<Float>), previous:(SIMD3<Float>,SIMD3<Float>)?, target:FighterRig)->Bool {
         let old=previous ?? current
         let travel=max(simd_distance(old.0,current.0),simd_distance(old.1,current.1))
         let steps=min(32,max(1,Int(ceil(travel/0.055))))
-        let p=target.position
+        let spheres=target.hurtSpheres()
         for i in 0...steps {
             let t=Float(i)/Float(steps)
             let a=old.0+(current.0-old.0)*t,b=old.1+(current.1-old.1)*t,d=b-a
-            for y:Float in [0.35,0.68,1.01,1.34,1.67,1.99] {
-                let c=SIMD3<Float>(p.x,p.y+y,p.z)
+            for (c,radius) in spheres {
                 let u=max(0,min(1,simd_dot(c-a,d)/max(0.000001,simd_length_squared(d))))
-                let radius:Float=y>1.8 ? 0.30:0.43
                 if simd_length_squared(c-(a+d*u))<=radius*radius{return true}
             }
         }
         return false
     }
-    func dashCurve(_ t:Float)->Float {let p=max(0,min(1,t));return 1-pow(1-p,2.1)}
+    func dashCurve(_ t:Float)->Float {
+        let p=max(0,min(1,(t-0.12)/0.70))
+        return p*p*(3-2*p)
+    }
     @objc func tick(_ link:CADisplayLink) {
         let dt=Float(previous==0 ? 1.0/60 : min(0.05,link.timestamp-previous));previous=link.timestamp
         if !ended {
-            let jx=Float(joystick.x), jy=Float(joystick.y)
-            let mag=min(1,hypot(jx,jy))
+            let jx=Float(joystick.x),jy=Float(joystick.y),mag=min(1,hypot(jx,jy))
             let input:Float=mag>0.10 ? (mag-0.10)/0.90:0
-            let ux=mag>0.10 ? jx/mag*input:0, uy=mag>0.10 ? jy/mag*input:0
+            let ux=mag>0.10 ? jx/mag*input:0,uy=mag>0.10 ? jy/mag*input:0
             let dx=ux*cos(cameraYaw)+uy*sin(cameraYaw),dz = -ux*sin(cameraYaw)+uy*cos(cameraYaw)
+            let dodging=dodgeTime>0
             if attackTime>0 {heading=attackHeading}
-            else if dodgeTime<=0 && input>0 {heading=atan2(-dx,-dz)}
+            else if !dodging && input>0 {heading=atan2(-dx,-dz)}
             var turn=heading-player.eulerAngles.y
-            turn=atan2(sin(turn),cos(turn));player.eulerAngles.y += turn*(1-exp(-dt*(attackTime>0 ? 23:12)))
-            let speed:Float=guardHeld ? 1.45 : (attackTime>0 ? 0.75:3.8)
+            turn=atan2(sin(turn),cos(turn))
+            player.eulerAngles.y += turn*(1-exp(-dt*(attackTime>0 || dodging ? 20:12)))
+            let oldX=player.position.x,oldZ=player.position.z
+            let speed:Float=guardHeld ? 1.35:(attackTime>0 ? 0.35:3.5)
             let blend:Float=1-exp(-dt*(input>0 ? 11:15))
             vx+=(dx*speed-vx)*blend;vz+=(dz*speed-vz)*blend
-            let dodging=dodgeTime>0
+            var dashP:Float=0
             if dodging {
                 let old=dodgeElapsed/dodgeDuration
-                dodgeElapsed=min(dodgeDuration,dodgeElapsed+dt)
-                let p=dodgeElapsed/dodgeDuration,arc=sin(p * .pi)
-                let delta=(dashCurve(p)-dashCurve(old))*dodgeDistance
+                dodgeElapsed=min(dodgeDuration,dodgeElapsed+dt);dashP=dodgeElapsed/dodgeDuration
+                let delta=(dashCurve(dashP)-dashCurve(old))*dodgeDistance
                 moveBody(player,dx:dodgeX*delta,dz:dodgeZ*delta,other:enemy)
-                dodgeTime=max(0,dodgeDuration-dodgeElapsed);vx=0;vz=0;stride=0
-                player.position.y=0.48*arc
-                player.eulerAngles.x=(dodgeBackward ? -0.28:0.34)*arc
-                player.eulerAngles.z=0.10*arc
-                legs[0].eulerAngles.x=0.65*arc;legs[2].eulerAngles.x = -0.85*arc
-                legs[1].eulerAngles.x = -0.4*arc;legs[3].eulerAngles.x=0.65*arc
-                invulnerable=(p>=0.06 && p<=0.68) ? 0.1:0
-                if dodgeTime<=0 {player.position.y=0;player.eulerAngles.x=0;player.eulerAngles.z=0}
+                dodgeTime=max(0,dodgeDuration-dodgeElapsed);vx=0;vz=0
+                let flight=max(0,min(1,(dashP-0.18)/0.57))
+                player.position.y=0.23*sin(flight * .pi)
+                if dashP>=1 {player.position.y=0}
+                invulnerable=(dashP>=0.18 && dashP<=0.72) ? 0.09:0
             } else {
-                if attackTime>0 && attackTime<0.39 && attackTime>0.25 {
-                    moveBody(player,dx:-sin(attackHeading)*dt*1.6,dz:-cos(attackHeading)*dt*1.6,other:enemy)
+                if attackTime>0 && attackTime<attackDuration*0.68 && attackTime>attackDuration*0.49 {
+                    moveBody(player,dx:-sin(attackHeading)*dt*1.35,dz:-cos(attackHeading)*dt*1.35,other:enemy)
                 }
                 moveBody(player,dx:vx*dt,dz:vz*dt,other:enemy)
-                let actual=min(1,hypot(vx,vz)/3.8)
-                stride+=(actual-stride)*(1-exp(-dt*12))
-                phase+=dt*(2+stride*9);animate(legs,stride*0.72,phase)
-                player.position.y=0.045*stride*(1-cos(phase*2))
-                player.eulerAngles.x *= exp(-dt*14);player.eulerAngles.z *= exp(-dt*14)
-                invulnerable=max(0,invulnerable-dt)
+                player.position.y=0;invulnerable=max(0,invulnerable-dt)
             }
+            let moved=hypot(player.position.x-oldX,player.position.z-oldZ)
+            let gaitTarget:Float=dodging ? 0:min(1,moved/max(dt,0.001)/3.5)
+            stride+=(gaitTarget-stride)*(1-exp(-dt*13))
+            if !dodging {phase += moved/1.48*2 * .pi}
             stamina=min(100,stamina+dt*(guardHeld ? 6:19))
             let ex=player.position.x-enemy.position.x,ez=player.position.z-enemy.position.z
             let dist=max(0.01,hypot(ex,ez))
+            let oldEX=enemy.position.x,oldEZ=enemy.position.z
             if !enemySwinging {
-                enemyHeading=atan2(-ex,-ez);enemy.eulerAngles.y=enemyHeading
-                if dist>1.48 {
-                    moveBody(enemy,dx:ex/dist*dt*1.65,dz:ez/dist*dt*1.65,other:player)
-                    animate(foeLegs,0.65,phase*0.75)
-                } else {animate(foeLegs,0,phase)}
-            } else {animate(foeLegs,0,phase)}
-            if attackTime>0 {
-                attackTime=max(0,attackTime-dt)
-                let progress=1-attackTime/0.60,side:Float=combo%2==0 ? 1:-1
-                let envelope=1-smooth((progress-0.64)/0.36)
-                let angle=side*(-1.16*smooth(progress/0.24)+2.32*smooth((progress-0.24)/0.38))*envelope
-                legs[3].eulerAngles=v(1.05*envelope,angle*0.52,0.22*envelope)
-                aimBlade(sword,owner:player,angle:angle)
+                let target=atan2(-ex,-ez),turn=target-enemy.eulerAngles.y
+                enemy.eulerAngles.y += atan2(sin(turn),cos(turn))*(1-exp(-dt*12))
+                enemyHeading=enemy.eulerAngles.y
+                if dist>1.45 {moveBody(enemy,dx:ex/dist*dt*1.75,dz:ez/dist*dt*1.75,other:player)}
+                if dist<2.10 {enemyAttack-=dt}
+                else {enemyAttack=min(1.65,enemyAttack+dt)}
+                if enemyAttack<=0.76 {enemySwinging=true;enemyHitDone=false;enemyBlade=nil;enemyAttack=0.76}
+            }
+            let foeMoved=hypot(enemy.position.x-oldEX,enemy.position.z-oldEZ)
+            enemyPhase += foeMoved/1.48*2 * .pi
+            enemyGait+=(min(1,foeMoved/max(dt,0.001)/3.5)-enemyGait)*(1-exp(-dt*13))
+            let swinging=attackTime>0
+            if swinging {attackTime=max(0,attackTime-dt)}
+            if enemySwinging {enemyAttack=max(0,enemyAttack-dt)}
+            let ap=swinging ? 1-attackTime/attackDuration:0
+            let ep=enemySwinging ? 1-enemyAttack/0.76:0
+            playerReaction=max(0,playerReaction-dt*3.8);enemyReaction=max(0,enemyReaction-dt*3.8)
+            playerRig.pose(phase:phase,gait:stride,attack:swinging ? ap:nil,side:combo%2==0 ? 1:-1,dodge:dodging ? dashP:nil,backward:dodgeBackward,guarding:guardHeld,reaction:playerReaction)
+            enemyRig.pose(phase:enemyPhase,gait:enemyGait,attack:enemySwinging ? ep:nil,side:1,dodge:nil,backward:false,guarding:false,reaction:enemyReaction)
+            if swinging {
                 let blade=bladePose(sword)
-                if progress>=0.30 && progress<=0.73 && !hitDone && bladeHits(blade,previous:playerBlade,target:enemy) {
-                    hitDone=true;foeHP=max(0,foeHP-22);flash(enemy);feedback.impactOccurred()
+                if ap>=0.37 && ap<=0.70 && !hitDone && bladeHits(blade,previous:playerBlade,target:enemyRig) {
+                    hitDone=true;foeHP=max(0,foeHP-22);enemyReaction=1;feedback.impactOccurred()
                     let ax=enemy.position.x-player.position.x,az=enemy.position.z-player.position.z
                     let d=max(0.01,hypot(ax,az))
-                    moveBody(enemy,dx:ax/d*0.28,dz:az/d*0.28,other:player)
+                    moveBody(enemy,dx:ax/d*0.20,dz:az/d*0.20,other:player)
                 }
                 playerBlade=blade
                 if attackTime<=0 {
                     playerBlade=nil;combo=(combo+1)%2
                     if attackBuffered {attackBuffered=false;attackPressed()}
                 }
-            } else {
-                playerBlade=nil;legs[3].eulerAngles.y=0;legs[3].eulerAngles.z=0
-                if guardHeld {
-                    legs[3].eulerAngles=v(1.05,0.25,-0.5)
-                    aimBlade(sword,owner:player,angle:-1.25,elevation:0.75)
-                } else {aimBlade(sword,owner:player,angle:0.24,elevation:dodging ? 0.40:0.17)}
-            }
-            if !enemySwinging {
-                if dist<2.10 {enemyAttack-=dt}
-                else {enemyAttack=min(1.65,enemyAttack+dt)}
-                if enemyAttack<=0.58 {enemySwinging=true;enemyHitDone=false;enemyBlade=nil;enemyAttack=0.58}
-            }
+            } else {playerBlade=nil}
             if enemySwinging && foeHP>0 {
-                enemyAttack=max(0,enemyAttack-dt)
-                let p=1-enemyAttack/0.58
-                let angle:Float = -1.20+2.40*smooth((p-0.26)/0.40)
-                enemy.eulerAngles.y=enemyHeading
-                foeLegs[3].eulerAngles=v(1.02*(1-smooth((p-0.72)/0.28)),angle*0.52,0.22)
-                aimBlade(foeSword,owner:enemy,angle:angle)
                 let blade=bladePose(foeSword)
-                if p>=0.31 && p<=0.74 && !enemyHitDone && bladeHits(blade,previous:enemyBlade,target:player) {
+                if ep>=0.37 && ep<=0.70 && !enemyHitDone && bladeHits(blade,previous:enemyBlade,target:playerRig) {
                     enemyHitDone=true
                     if invulnerable<=0 {
-                        let dx=enemy.position.x-player.position.x,dz=enemy.position.z-player.position.z
-                        let facing=(-sin(player.eulerAngles.y)*dx-cos(player.eulerAngles.y)*dz)/max(0.01,hypot(dx,dz))
+                        let ax=enemy.position.x-player.position.x,az=enemy.position.z-player.position.z
+                        let facing=(-sin(player.eulerAngles.y)*ax-cos(player.eulerAngles.y)*az)/max(0.01,hypot(ax,az))
                         let blocked=guardHeld && stamina>=8 && facing>0.35
                         hp=max(0,hp-(blocked ? 3:14))
-                        if blocked {stamina-=8};flash(player)
+                        if blocked {stamina-=8;playerReaction=0.28} else {playerReaction=1}
                     }
                 }
                 enemyBlade=blade
                 if enemyAttack<=0 {enemySwinging=false;enemyAttack=1.65;enemyBlade=nil}
-            } else {
-                foeLegs[3].eulerAngles.y=0;foeLegs[3].eulerAngles.z=0
-                aimBlade(foeSword,owner:enemy,angle:0.24)
             }
-            if hp<=0 || foeHP<=0 {ended=true;hint.text=foeHP<=0 ? "VITTORIA — ↻ per riprovare":"SCONFITTA — ↻ per riprovare";let dead=foeHP<=0 ? enemy:player;dead.runAction(.rotateTo(x:CGFloat.pi/2,y:CGFloat(dead.eulerAngles.y),z:0,duration:0.4))}
+            if hp<=0 || foeHP<=0 {
+                ended=true;hint.text=foeHP<=0 ? "VITTORIA — ↻ per riprovare":"SCONFITTA — ↻ per riprovare"
+                let dead=foeHP<=0 ? enemy:player
+                dead.runAction(.rotateTo(x:CGFloat.pi/2,y:CGFloat(dead.eulerAngles.y),z:0,duration:0.45))
+            }
         }
-        let desired=v(player.position.x+sin(cameraYaw)*7,4.6,player.position.z+cos(cameraYaw)*7)
-        let k=min(1,dt*6);camera.position.x+=(desired.x-camera.position.x)*k;camera.position.y+=(desired.y-camera.position.y)*k;camera.position.z+=(desired.z-camera.position.z)*k
+        let desired=v(player.position.x+sin(cameraYaw)*6.7,4.35,player.position.z+cos(cameraYaw)*6.7)
+        let k:Float=1-exp(-dt*6)
+        camera.position.x+=(desired.x-camera.position.x)*k;camera.position.y+=(desired.y-camera.position.y)*k;camera.position.z+=(desired.z-camera.position.z)*k
         camera.look(at:v(player.position.x,1.15,player.position.z))
-        attackButton?.refresh(attackTime/0.60,ready:!ended && stamina>=15 && dodgeTime<=0 && !guardHeld,active:attackTime>0)
+        attackButton?.refresh(attackTime/attackDuration,ready:!ended && stamina>=15 && dodgeTime<=0 && !guardHeld,active:attackTime>0)
         dodgeButton?.refresh(dodgeTime/dodgeDuration,ready:!ended && stamina>=22,active:dodgeTime>0)
         guardButton?.refresh(0,ready:!ended && stamina>=8 && dodgeTime<=0 && attackTime<=0,active:guardHeld)
         hud.text=" VITA \(Int(hp))  |  ENERGIA \(Int(stamina))\n NEMICO \(Int(foeHP))"
@@ -468,5 +420,191 @@ final class CombatButton:UIButton {
             stroke(UIBezierPath(arcCenter:c,radius:r-1,startAngle:start,endAngle:start+2 * .pi * recovery,clockwise:true),accent,2.8)
         }
         if !ready && !active {fill(circle,UIColor.black.withAlphaComponent(0.48))}
+    }
+}
+
+
+// Hierarchical articulated armor prototype. All geometry is original and procedural.
+// Leg targets are solved with two-bone inverse kinematics; arms use a 3D elbow pole.
+final class FighterRig {
+    let owner:SCNNode, weapon:SCNNode
+    let pelvis=SCNNode(), torso=SCNNode(), head=SCNNode()
+    let hips=[SCNNode(),SCNNode()], knees=[SCNNode(),SCNNode()], ankles=[SCNNode(),SCNNode()]
+    let shoulders=[SCNNode(),SCNNode()], elbows=[SCNNode(),SCNNode()], hands=[SCNNode(),SCNNode()]
+    let thigh:Float=0.44, shin:Float=0.44, upper:Float=0.32, fore:Float=0.33
+    let cloth:UIColor
+    let armor=UIColor(red:0.36,green:0.43,blue:0.53,alpha:1)
+    let trim=UIColor(red:0.75,green:0.56,blue:0.29,alpha:1)
+    let leather=UIColor(red:0.12,green:0.10,blue:0.09,alpha:1)
+    let skin=UIColor(red:0.69,green:0.47,blue:0.32,alpha:1)
+    init(owner:SCNNode,weapon:SCNNode,color:UIColor) {
+        self.owner=owner;self.weapon=weapon;cloth=color
+        owner.addChildNode(pelvis);pelvis.position=SCNVector3(0,0.96,0)
+        torso.position=SCNVector3(0,0.12,0);pelvis.addChildNode(torso)
+        ellipsoid(pelvis,SIMD3<Float>(0,0.02,0),SIMD3<Float>(0.245,0.16,0.18),leather)
+        ellipsoid(pelvis,SIMD3<Float>(0,0.10,0),SIMD3<Float>(0.26,0.075,0.19),trim,0.75)
+        ellipsoid(torso,SIMD3<Float>(0,0.23,0),SIMD3<Float>(0.225,0.30,0.155),cloth)
+        ellipsoid(torso,SIMD3<Float>(0,0.39,-0.012),SIMD3<Float>(0.32,0.27,0.19),armor,0.65)
+        for side:Float in [-1,1] {
+            ellipsoid(torso,SIMD3<Float>(side*0.155,0.42,-0.11),SIMD3<Float>(0.16,0.18,0.12),armor,0.7)
+            ellipsoid(pelvis,SIMD3<Float>(side*0.20,-0.105,0),SIMD3<Float>(0.085,0.20,0.165),cloth)
+        }
+        ellipsoid(torso,SIMD3<Float>(0,0.35,-0.192),SIMD3<Float>(0.050,0.13,0.025),trim,0.8)
+        ellipsoid(torso,SIMD3<Float>(0,0.61,0),SIMD3<Float>(0.10,0.12,0.10),leather)
+        torso.addChildNode(head);head.position=SCNVector3(0,0.76,0)
+        ellipsoid(head,SIMD3<Float>(0,0,0),SIMD3<Float>(0.145,0.19,0.14),skin)
+        ellipsoid(head,SIMD3<Float>(0,0.04,0.018),SIMD3<Float>(0.158,0.19,0.15),armor,0.65)
+        ellipsoid(head,SIMD3<Float>(0,-0.018,-0.083),SIMD3<Float>(0.115,0.125,0.085),skin)
+        ellipsoid(head,SIMD3<Float>(0,0.035,-0.13),SIMD3<Float>(0.135,0.036,0.042),trim,0.8)
+        for i in 0..<2 {
+            let side:Float=i==0 ? -1:1
+            hips[i].position=SCNVector3(side*0.17,-0.025,0);pelvis.addChildNode(hips[i])
+            limb(hips[i],length:thigh,top:0.116,bottom:0.083,color:cloth)
+            knees[i].position=SCNVector3(0,-thigh,0);hips[i].addChildNode(knees[i])
+            ellipsoid(knees[i],SIMD3<Float>(0,0,-0.045),SIMD3<Float>(0.108,0.105,0.078),armor,0.65)
+            limb(knees[i],length:shin,top:0.088,bottom:0.066,color:armor,metal:0.55)
+            ankles[i].position=SCNVector3(0,-shin,0);knees[i].addChildNode(ankles[i])
+            ellipsoid(ankles[i],SIMD3<Float>(0,-0.04,-0.095),SIMD3<Float>(0.094,0.067,0.18),leather)
+            ellipsoid(ankles[i],SIMD3<Float>(0,-0.04,-0.17),SIMD3<Float>(0.092,0.05,0.105),armor,0.45)
+            shoulders[i].position=SCNVector3(side*0.32,0.48,0);torso.addChildNode(shoulders[i])
+            ellipsoid(shoulders[i],SIMD3<Float>(side*0.018,-0.025,0),SIMD3<Float>(0.15,0.13,0.14),armor,0.65)
+            limb(shoulders[i],length:upper,top:0.094,bottom:0.069,color:cloth)
+            elbows[i].position=SCNVector3(0,-upper,0);shoulders[i].addChildNode(elbows[i])
+            ellipsoid(elbows[i],SIMD3<Float>(0,0,0),SIMD3<Float>(0.075,0.076,0.075),leather)
+            limb(elbows[i],length:fore,top:0.078,bottom:0.06,color:armor,metal:0.55)
+            hands[i].position=SCNVector3(0,-fore,0);elbows[i].addChildNode(hands[i])
+            ellipsoid(hands[i],SIMD3<Float>(0,0,0),SIMD3<Float>(0.066,0.075,0.065),leather)
+        }
+        hands[1].addChildNode(weapon)
+        let blade=SCNBox(width:0.096,height:1.04,length:0.033,chamferRadius:0.012)
+        add(blade,to:weapon,at:SIMD3<Float>(0,0.72,0),color:UIColor(white:0.83,alpha:1),metal:0.88)
+        add(SCNPyramid(width:0.096,height:0.19,length:0.033),to:weapon,at:SIMD3<Float>(0,1.31,0),color:armor,metal:0.8)
+        add(SCNBox(width:0.31,height:0.075,length:0.085,chamferRadius:0.025),to:weapon,at:SIMD3<Float>(0,0.19,0),color:trim,metal:0.75)
+        add(SCNCylinder(radius:0.033,height:0.28),to:weapon,at:SIMD3<Float>(0,0.01,0),color:leather)
+        ellipsoid(weapon,SIMD3<Float>(0,-0.14,0),SIMD3<Float>(0.047,0.047,0.047),trim,0.8)
+        pose(phase:0,gait:0,attack:nil,side:1,dodge:nil,backward:false,guarding:false,reaction:0)
+    }
+    @discardableResult func add(_ g:SCNGeometry,to p:SCNNode,at pos:SIMD3<Float>,color:UIColor,metal:CGFloat=0)->SCNNode {
+        let m=SCNMaterial();m.lightingModel = .physicallyBased;m.diffuse.contents=color;m.metalness.contents=metal;m.roughness.contents=metal>0 ? 0.37:0.62
+        g.materials=[m];let n=SCNNode(geometry:g);n.simdPosition=pos;p.addChildNode(n);return n
+    }
+    @discardableResult func ellipsoid(_ p:SCNNode,_ pos:SIMD3<Float>,_ size:SIMD3<Float>,_ c:UIColor,_ metal:CGFloat=0)->SCNNode {
+        let g=SCNSphere(radius:1);g.segmentCount=16
+        let n=add(g,to:p,at:pos,color:c,metal:metal);n.simdScale=size;return n
+    }
+    func limb(_ p:SCNNode,length:Float,top:Float,bottom:Float,color:UIColor,metal:CGFloat=0) {
+        let g=SCNCone(topRadius:CGFloat(top),bottomRadius:CGFloat(bottom),height:CGFloat(length*0.86));g.radialSegmentCount=14
+        add(g,to:p,at:SIMD3<Float>(0,-length*0.48,0),color:color,metal:metal)
+        ellipsoid(p,SIMD3<Float>(0,-length*0.13,0),SIMD3<Float>(top,top,top),color,metal)
+    }
+    func clamp(_ x:Float)->Float {max(0,min(1,x))}
+    func smooth(_ x:Float)->Float {let t=clamp(x);return t*t*(3-2*t)}
+    func mix(_ a:Float,_ b:Float,_ t:Float)->Float {a+(b-a)*t}
+    func mixV(_ a:SIMD3<Float>,_ b:SIMD3<Float>,_ t:Float)->SIMD3<Float>{a+(b-a)*t}
+    func norm(_ a:SIMD3<Float>,_ fallback:SIMD3<Float>)->SIMD3<Float> {
+        simd_length_squared(a)>0.000001 ? simd_normalize(a):fallback
+    }
+    func leg(_ i:Int,forward:Float,lift:Float) {
+        // Local target ankle height; solve knee bend and keep the sole level.
+        let down=max(0.22,pelvis.position.y-0.025-0.105-lift)
+        let distance=min(thigh+shin-0.008,max(0.22,hypot(forward,down)))
+        let hipAngle=atan2(forward,down)+acos(max(-1,min(1,(thigh*thigh+distance*distance-shin*shin)/(2*thigh*distance))))
+        let kneeAngle = -acos(max(-1,min(1,(distance*distance-thigh*thigh-shin*shin)/(2*thigh*shin))))
+        hips[i].eulerAngles=SCNVector3(hipAngle,0,0)
+        knees[i].eulerAngles=SCNVector3(kneeAngle,0,0)
+        ankles[i].eulerAngles=SCNVector3(-hipAngle-kneeAngle,0,0)
+    }
+    func walkFoot(_ i:Int,phase:Float,gait:Float)->(Float,Float) {
+        let cycles=phase/(2 * Float.pi)+(i==0 ? 0:0.5)
+        let t=cycles-floor(cycles),amplitude:Float=0.37*gait
+        if t<0.60 {return (amplitude*(1-2*t/0.60),0)}
+        let u=(t-0.60)/0.40
+        return (mix(-amplitude,amplitude,smooth(u)),0.18*gait*sin(u * .pi))
+    }
+    func arm(_ i:Int,target:SIMD3<Float>,pole:SIMD3<Float>) {
+        let start=shoulders[i].simdPosition,raw=target-start
+        let axis=norm(raw,SIMD3<Float>(0,-1,0))
+        let d=max(0.065,min(upper+fore-0.008,simd_length(raw)))
+        let a=(upper*upper-fore*fore+d*d)/(2*d)
+        let h=sqrt(max(0,upper*upper-a*a))
+        let p=norm(pole-axis*simd_dot(axis,pole),SIMD3<Float>(0,0,1))
+        let elbow=start+axis*a+p*h
+        shoulders[i].simdOrientation=simd_quatf(from:SIMD3<Float>(0,-1,0),to:norm(elbow-start,SIMD3<Float>(0,-1,0)))
+        let next=simd_inverse(shoulders[i].simdOrientation).act(norm(start+axis*d-elbow,SIMD3<Float>(0,-1,0)))
+        elbows[i].simdOrientation=simd_quatf(from:SIMD3<Float>(0,-1,0),to:next)
+        hands[i].simdOrientation=simd_quatf(angle:0,axis:SIMD3<Float>(0,1,0))
+    }
+    func aimSword(angle:Float,elevation:Float) {
+        let direction=owner.simdConvertVector(SIMD3<Float>(sin(angle),elevation,-cos(angle)),to:elbows[1])
+        hands[1].simdOrientation=simd_quatf(from:SIMD3<Float>(0,1,0),to:norm(direction,SIMD3<Float>(0,1,0)))
+    }
+    func pose(phase:Float,gait:Float,attack:Float?,side:Float,dodge:Float?,backward:Bool,guarding:Bool,reaction:Float) {
+        var height:Float=0.98-0.055*gait+0.018*gait*cos(phase*2)
+        var hipYaw:Float=0.09*gait*sin(phase),chestYaw:Float = -hipYaw*1.7
+        var lean:Float = -0.10*gait,roll:Float=0.035*gait*sin(phase)
+        var lf=walkFoot(0,phase:phase,gait:gait),rf=walkFoot(1,phase:phase,gait:gait)
+        var left=SIMD3<Float>(-0.35,-0.06,-0.03-0.16*gait*sin(phase))
+        var right=SIMD3<Float>(0.37,-0.025,-0.21+0.09*gait*sin(phase))
+        var angle:Float=0.40,elevation:Float=0.27
+        if let p=attack {
+            let wind=smooth(p/0.30),swing=smooth((p-0.30)/0.31),recover=smooth((p-0.66)/0.34),weight=1-recover
+            let yaw=(1.34*wind-2.52*swing)*side
+            hipYaw = -yaw*0.22*weight;chestYaw = -yaw*0.50*weight
+            lean = -0.17*sin(clamp((p-0.28)/0.48) * .pi)
+            height=0.96-0.075*weight
+            lf=(0.23*weight,0);rf=(-0.16*weight,0)
+            let windHand=SIMD3<Float>(0.48,0.42,0.04)
+            let strikeHand=SIMD3<Float>(-0.08,0.26,-0.43)
+            let windHand2=SIMD3<Float>(-0.06,0.30,-0.38)
+            let strikeHand2=SIMD3<Float>(0.49,0.22,-0.27)
+            let startHand=side>0 ? windHand:windHand2,endHand=side>0 ? strikeHand:strikeHand2
+            let readyHand=SIMD3<Float>(0.37,-0.025,-0.21)
+            let hand=mixV(mixV(readyHand,startHand,wind),endHand,swing)
+            right=mixV(hand,readyHand,recover)
+            left=mixV(SIMD3<Float>(-0.45,0.06,0.04),SIMD3<Float>(-0.30,0.12,-0.22),swing)
+            left=mixV(SIMD3<Float>(-0.35,-0.06,-0.03),left,wind*weight)
+            angle=mix(0.40,(1.48-2.76*swing)*side,wind*weight)
+            elevation=mix(0.27,mix(0.75,0.05,swing),wind*weight)
+        } else if let p=dodge {
+            let prep=sin(clamp(p/0.18) * .pi/2)*(1-smooth((p-0.17)/0.15))
+            let air=sin(clamp((p-0.18)/0.57) * .pi)
+            let land=sin(clamp((p-0.69)/0.31) * .pi)
+            height=0.98-0.20*prep-0.10*air-0.19*land
+            let sign:Float=backward ? -1:1
+            lean = -sign*(0.30*prep+0.36*air+0.12*land)
+            hipYaw=0;chestYaw=0;roll=0
+            lf=(sign*(0.18*prep+0.31*air+0.20*land),0.14*air)
+            rf=(-sign*(0.17*prep+0.23*air+0.12*land),0.20*air)
+            left=SIMD3<Float>(-0.33,0.07+0.17*air,0.04+0.17*air)
+            right=SIMD3<Float>(0.36,0.02+0.12*air,-0.15)
+            angle=0.8;elevation=0.40
+        } else if guarding {
+            height=0.90;lean = -0.12;hipYaw = -0.16;chestYaw=0.16
+            lf=(0.19,0);rf=(-0.12,0)
+            right=SIMD3<Float>(0.12,0.26,-0.44);left=SIMD3<Float>(-0.25,0.17,-0.42)
+            angle = -1.02;elevation=1.2
+        }
+        pelvis.position.y=height
+        pelvis.eulerAngles=SCNVector3(0,hipYaw,0)
+        torso.eulerAngles=SCNVector3(lean+0.28*reaction,chestYaw,roll+0.10*reaction)
+        head.eulerAngles=SCNVector3(-lean*0.45,-chestYaw*0.3,0)
+        leg(0,forward:lf.0,lift:lf.1);leg(1,forward:rf.0,lift:rf.1)
+        arm(0,target:left,pole:SIMD3<Float>(-1,-0.35,0.35))
+        arm(1,target:right,pole:SIMD3<Float>(1,-0.35,0.35))
+        aimSword(angle:angle,elevation:elevation)
+    }
+    func hurtSpheres()->[(SIMD3<Float>,Float)] {
+        var a:[(SIMD3<Float>,Float)]=[]
+        a.append((pelvis.simdConvertPosition(SIMD3<Float>(0,0.03,0),to:nil),0.24))
+        a.append((torso.simdConvertPosition(SIMD3<Float>(0,0.25,0),to:nil),0.26))
+        a.append((torso.simdConvertPosition(SIMD3<Float>(0,0.45,0),to:nil),0.30))
+        a.append((head.simdWorldPosition,0.17))
+        for i in 0..<2 {
+            a.append((hips[i].simdConvertPosition(SIMD3<Float>(0,-0.19,0),to:nil),0.15))
+            a.append((knees[i].simdConvertPosition(SIMD3<Float>(0,-0.18,0),to:nil),0.12))
+            a.append((shoulders[i].simdConvertPosition(SIMD3<Float>(0,-0.12,0),to:nil),0.15))
+            a.append((elbows[i].simdConvertPosition(SIMD3<Float>(0,-0.15,0),to:nil),0.11))
+        }
+        return a
     }
 }
