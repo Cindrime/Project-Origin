@@ -1,0 +1,30 @@
+name: Build unsigned iOS arena
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate
+      - name: Compile
+        run: |
+          xcodebuild -project OriginArena.xcodeproj -scheme OriginArena -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/OriginArena.app Payload/
+          /usr/bin/ditto -c -k --keepParent Payload OriginArena-unsigned.ipa
+          unzip -t OriginArena-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OriginArena-unsigned
+          path: OriginArena-unsigned.ipa
