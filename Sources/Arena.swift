@@ -22,6 +22,11 @@ final class ArenaController: UIViewController {
     var enemyPhase:Float=0, enemyGait:Float=0
     var playerReaction:Float=0, enemyReaction:Float=0
     var enemyStagger:Float=0, guardAge:Float=99, staminaDelay:Float=0
+    var enemyMove:EnemyTechnique = .slash
+    var enemyTurn=0
+    var enemyRecover:Float=0, enemyRecoverTotal:Float=0
+    var enemyOrbitSide:Float=1
+    let enemyStatus=UILabel()
     var impactPause:Float=0, cameraKick:Float=0, combatNoticeTime:Float=0
     let combatNotice=UILabel()
     let enemyWarning=SCNNode()
@@ -137,6 +142,18 @@ final class ArenaController: UIViewController {
             combatNotice.topAnchor.constraint(equalTo:hint.bottomAnchor,constant:12),
             combatNotice.widthAnchor.constraint(lessThanOrEqualTo:view.safeAreaLayoutGuide.widthAnchor, multiplier:0.55)
         ])
+        enemyStatus.translatesAutoresizingMaskIntoConstraints=false
+        enemyStatus.font = .systemFont(ofSize:12,weight:.semibold)
+        enemyStatus.textColor=UIColor(white:0.88,alpha:1)
+        enemyStatus.textAlignment = .center
+        enemyStatus.text="SENTINELLA  •  OSSERVA"
+        enemyStatus.isUserInteractionEnabled=false
+        view.addSubview(enemyStatus)
+        NSLayoutConstraint.activate([
+            enemyStatus.centerXAnchor.constraint(equalTo:hint.centerXAnchor),
+            enemyStatus.topAnchor.constraint(equalTo:combatNotice.bottomAnchor,constant:4),
+            enemyStatus.widthAnchor.constraint(lessThanOrEqualTo:view.safeAreaLayoutGuide.widthAnchor,multiplier:0.5)
+        ])
         let stick=Joystick();stick.translatesAutoresizingMaskIntoConstraints=false;view.addSubview(stick)
         stick.changed={[weak self] p in self?.joystick=p}
         let attack=CombatButton(kind:0), dodge=CombatButton(kind:1), block=CombatButton(kind:2)
@@ -198,7 +215,7 @@ final class ArenaController: UIViewController {
         }
     }
     @objc func guardOff(){guardHeld=false;guardAge=99}
-    @objc func resetPressed(){hp=100;foeHP=100;stamina=100;ended=false;attackTime=0;dodgeTime=0;enemyAttack=1.5;invulnerable=0;player.position=v(0,0,3);enemy.position=v(0,0,-3);player.opacity=1;enemy.opacity=1;player.eulerAngles=v(0,0,0);enemy.eulerAngles=v(0,.pi,0);heading=0;vx=0;vz=0;stride=0;guardHeld=false;attackBuffered=false;combo=0;dodgeElapsed=0;enemyPhase=0;enemyGait=0;playerReaction=0;enemyReaction=0;enemySwinging=false;enemyHitDone=false;enemyHeading = .pi;playerBlade=nil;enemyBlade=nil;player.removeAllActions();enemy.removeAllActions();hint.text="ORIGIN  /  ARENA";enemyStagger=0;guardAge=99;staminaDelay=0;impactPause=0;cameraKick=0;combatNoticeTime=0;combatNotice.alpha=0;enemyWarning.isHidden=true;playerTrail.reset();enemyTrail.reset();for spark in sparks {spark.node.removeFromParentNode()};sparks.removeAll()}
+    @objc func resetPressed(){hp=100;foeHP=100;stamina=100;ended=false;attackTime=0;dodgeTime=0;enemyAttack=1.5;invulnerable=0;player.position=v(0,0,3);enemy.position=v(0,0,-3);player.opacity=1;enemy.opacity=1;player.eulerAngles=v(0,0,0);enemy.eulerAngles=v(0,.pi,0);heading=0;vx=0;vz=0;stride=0;guardHeld=false;attackBuffered=false;combo=0;dodgeElapsed=0;enemyPhase=0;enemyGait=0;playerReaction=0;enemyReaction=0;enemySwinging=false;enemyHitDone=false;enemyHeading = .pi;playerBlade=nil;enemyBlade=nil;player.removeAllActions();enemy.removeAllActions();hint.text="ORIGIN  /  ARENA";enemyStagger=0;enemyMove = .slash;enemyTurn=0;enemyRecover=0;enemyRecoverTotal=0;enemyOrbitSide=1;enemyStatus.text="SENTINELLA  •  OSSERVA";guardAge=99;staminaDelay=0;impactPause=0;cameraKick=0;combatNoticeTime=0;combatNotice.alpha=0;enemyWarning.isHidden=true;playerTrail.reset();enemyTrail.reset();for spark in sparks {spark.node.removeFromParentNode()};sparks.removeAll()}
     func distance()->Float { hypot(player.position.x-enemy.position.x,player.position.z-enemy.position.z) }
     func clamp(_ n:SCNNode){let r=hypot(n.position.x,n.position.z);if r>10.9{n.position.x *= 10.9/r;n.position.z *= 10.9/r}}
     func moveBody(_ node:SCNNode, dx:Float, dz:Float, other:SCNNode) {
@@ -276,6 +293,23 @@ final class ArenaController: UIViewController {
             sparks[i].node.opacity=CGFloat(min(1,sparks[i].life/0.14))
         }
     }
+    func beginEnemyAttack() {
+        // Repeatable, varied sequence, independent of frame rate.
+        let sequence:[EnemyTechnique]=[.slash,.thrust,.slash,.heavy,.thrust,.heavy]
+        enemyMove=sequence[enemyTurn % sequence.count]
+        enemyTurn+=1;enemySwinging=true;enemyHitDone=false;enemyBlade=nil
+        enemyAttack=enemyMove.duration
+        enemyTrail.reset()
+        enemyStatus.text="SENTINELLA  •  "+enemyMove.telegraph
+        enemyStatus.textColor=enemyMove.color
+    }
+    func recoverEnemy(_ interrupted:Bool=false) {
+        enemySwinging=false;enemyBlade=nil;enemyWarning.isHidden=true
+        enemyRecover=interrupted ? 0.95:enemyMove.recovery
+        enemyRecoverTotal=enemyRecover
+        enemyAttack=0.28
+        enemyOrbitSide = enemyTurn%2==0 ? 1:-1
+    }
     func dashCurve(_ t:Float)->Float {
         let p=max(0,min(1,(t-0.12)/0.70))
         return p*p*(3-2*p)
@@ -333,10 +367,36 @@ final class ArenaController: UIViewController {
                 let target=atan2(-ex,-ez),turn=target-enemy.eulerAngles.y
                 enemy.eulerAngles.y += atan2(sin(turn),cos(turn))*(1-exp(-dt*12))
                 enemyHeading=enemy.eulerAngles.y
-                if dist>1.45 {moveBody(enemy,dx:ex/dist*dt*1.75,dz:ez/dist*dt*1.75,other:player)}
-                if dist<2.10 {enemyAttack-=dt}
-                else {enemyAttack=min(1.65,enemyAttack+dt)}
-                if enemyAttack<=0.76 {enemySwinging=true;enemyHitDone=false;enemyBlade=nil;enemyAttack=0.76}
+                if enemyRecover>0 {
+                    enemyRecover=max(0,enemyRecover-dt)
+                    let early=enemyRecoverTotal>0 && enemyRecover/enemyRecoverTotal>0.42
+                    if early && dist<2.45 {
+                        moveBody(enemy,dx:-ex/dist*dt*1.55,dz:-ez/dist*dt*1.55,other:player)
+                    } else if dist<3.0 {
+                        moveBody(enemy,dx:-ez/dist*enemyOrbitSide*dt*1.28,dz:ex/dist*enemyOrbitSide*dt*1.28,other:player)
+                    }
+                    enemyStatus.text="SENTINELLA  •  RIPRESA";enemyStatus.textColor=UIColor(white:0.75,alpha:1)
+                } else {
+                    if dist>1.70 {
+                        let approach:Float=dist>3.1 ? 2.45:1.75
+                        moveBody(enemy,dx:ex/dist*dt*approach,dz:ez/dist*dt*approach,other:player)
+                    } else if dist<1.10 {
+                        moveBody(enemy,dx:-ex/dist*dt*1.1,dz:-ez/dist*dt*1.1,other:player)
+                    }
+                    if dist<2.05 {enemyAttack=max(0,enemyAttack-dt)}
+                    else {enemyAttack=min(0.35,enemyAttack+dt)}
+                    enemyStatus.text="SENTINELLA  •  OSSERVA";enemyStatus.textColor=UIColor(white:0.88,alpha:1)
+                    if dist<2.05 && enemyAttack<=0 {beginEnemyAttack()}
+                }
+            } else if enemyStagger>0 {
+                enemyStatus.text="SENTINELLA  •  SBILANCIATA";enemyStatus.textColor=gold
+            } else if enemySwinging {
+                let progress=1-enemyAttack/enemyMove.duration
+                if enemyMove == .thrust && progress>0.40 && progress<0.58 {
+                    moveBody(enemy,dx:-sin(enemyHeading)*dt*2.9,dz:-cos(enemyHeading)*dt*2.9,other:player)
+                } else if enemyMove == .heavy && progress>0.45 && progress<0.59 {
+                    moveBody(enemy,dx:-sin(enemyHeading)*dt*1.4,dz:-cos(enemyHeading)*dt*1.4,other:player)
+                }
             }
             let foeMoved=hypot(enemy.position.x-oldEX,enemy.position.z-oldEZ)
             enemyPhase += foeMoved/1.48*2 * .pi
@@ -345,19 +405,21 @@ final class ArenaController: UIViewController {
             if swinging {attackTime=max(0,attackTime-dt)}
             if enemySwinging {enemyAttack=max(0,enemyAttack-dt)}
             let ap=swinging ? 1-attackTime/attackDuration:0
-            let ep=enemySwinging ? 1-enemyAttack/0.76:0
+            let ep=enemySwinging ? 1-enemyAttack/enemyMove.duration:0
             playerReaction=max(0,playerReaction-dt*3.8);enemyReaction=max(0,enemyReaction-dt*3.8)
             playerRig.pose(phase:phase,gait:stride,attack:swinging ? ap:nil,side:combo%2==0 ? 1:-1,dodge:dodging ? dashP:nil,backward:dodgeBackward,guarding:guardHeld,reaction:playerReaction)
-            enemyRig.pose(phase:enemyPhase,gait:enemyGait,attack:enemySwinging ? ep:nil,side:1,dodge:nil,backward:false,guarding:false,reaction:max(enemyReaction,min(1,enemyStagger*1.1)))
-            enemyWarning.isHidden = !enemySwinging || ep>=0.39
+            enemyRig.pose(phase:enemyPhase,gait:enemyGait,attack:enemySwinging ? ep:nil,side:enemyTurn%2==0 ? -1:1,dodge:nil,backward:false,guarding:false,reaction:max(enemyReaction,min(1,enemyStagger*1.1)),technique:enemyMove)
+            enemyWarning.isHidden = !enemySwinging || ep>=enemyMove.activeStart
             if !enemyWarning.isHidden {
                 enemyWarning.position=v(enemy.position.x,0.035,enemy.position.z)
-                enemyWarning.opacity=CGFloat(0.35+0.65*smooth(ep/0.39))
-                let scale:Float=1.18-0.18*smooth(ep/0.39)
+                enemyWarning.geometry?.firstMaterial?.diffuse.contents=enemyMove.color
+                let anticipation=smooth(ep/enemyMove.activeStart)
+                enemyWarning.opacity=CGFloat(0.35+0.65*anticipation)
+                let scale:Float=(enemyMove == .heavy ? 1.48:1.18)-0.18*anticipation
                 enemyWarning.scale=v(scale,1,scale)
             }
             playerTrail.update(pose:swinging && ap>=0.30 && ap<=0.72 ? bladePose(sword):nil,dt:dt)
-            enemyTrail.update(pose:enemySwinging && ep>=0.30 && ep<=0.72 ? bladePose(foeSword):nil,dt:dt)
+            enemyTrail.update(pose:enemySwinging && ep>=enemyMove.activeStart-0.05 && ep<=enemyMove.activeEnd+0.05 ? bladePose(foeSword):nil,dt:dt)
             if swinging {
                 let blade=bladePose(sword)
                 if ap>=0.37 && ap<=0.70 && !hitDone && bladeHits(blade,previous:playerBlade,target:enemyRig) {
@@ -376,7 +438,7 @@ final class ArenaController: UIViewController {
             } else {playerBlade=nil}
             if enemySwinging && foeHP>0 {
                 let blade=bladePose(foeSword)
-                if ep>=0.37 && ep<=0.70 && !enemyHitDone && bladeHits(blade,previous:enemyBlade,target:playerRig) {
+                if ep>=enemyMove.activeStart && ep<=enemyMove.activeEnd && !enemyHitDone && bladeHits(blade,previous:enemyBlade,target:playerRig) {
                     enemyHitDone=true
                     if invulnerable>0 {
                         notice("SCHIVATA PERFETTA",color:UIColor(red:0.55,green:0.87,blue:1,alpha:1))
@@ -387,26 +449,34 @@ final class ArenaController: UIViewController {
                         let point=(blade.0+blade.1)*0.5
                         if blocked && guardAge<=0.19 {
                             stamina=min(100,stamina+10);staminaDelay=0.2
-                            enemyStagger=0.95;enemyReaction=1;enemySwinging=false;enemyAttack=1.65
+                            enemyStagger=0.95;enemyReaction=1;recoverEnemy(true)
                             enemyWarning.isHidden=true;enemyTrail.reset()
                             impact(at:point,color:UIColor(red:0.57,green:0.86,blue:1,alpha:1),strong:true)
                             notice("PARATA PERFETTA",color:UIColor(red:0.57,green:0.86,blue:1,alpha:1))
                             feedback.impactOccurred()
                         } else if blocked {
-                            stamina-=8;staminaDelay=0.5;hp=max(0,hp-3);playerReaction=0.28
-                            impact(at:point,color:gold,strong:false)
-                            notice("PARATA",color:gold)
+                            let cost=enemyMove.guardCost
+                            if stamina>=cost {
+                                stamina-=cost;staminaDelay=0.55;hp=max(0,hp-enemyMove.chip);playerReaction=0.28
+                                impact(at:point,color:gold,strong:false)
+                                notice("PARATA",color:gold)
+                            } else {
+                                stamina=0;staminaDelay=1.0;guardHeld=false;guardAge=99
+                                hp=max(0,hp-enemyMove.damage*0.65);playerReaction=1
+                                impact(at:point,color:enemyMove.color,strong:true)
+                                notice("GUARDIA SPEZZATA",color:enemyMove.color)
+                            }
                         } else {
-                            hp=max(0,hp-14);playerReaction=1
-                            impact(at:point,color:UIColor(red:1,green:0.55,blue:0.37,alpha:1),strong:false)
+                            hp=max(0,hp-enemyMove.damage);playerReaction=1
+                            impact(at:point,color:enemyMove.color,strong:enemyMove == .heavy)
                         }
                     }
                 }
                 enemyBlade=enemySwinging ? blade:nil
-                if enemyAttack<=0 {enemySwinging=false;enemyAttack=1.65;enemyBlade=nil}
+                if enemySwinging && enemyAttack<=0 {recoverEnemy()}
             }
             if hp<=0 || foeHP<=0 {
-                ended=true;enemyWarning.isHidden=true;playerTrail.reset();enemyTrail.reset();hint.text=foeHP<=0 ? "VITTORIA — ↻ per riprovare":"SCONFITTA — ↻ per riprovare"
+                ended=true;enemyStatus.text="";enemyWarning.isHidden=true;playerTrail.reset();enemyTrail.reset();hint.text=foeHP<=0 ? "VITTORIA — ↻ per riprovare":"SCONFITTA — ↻ per riprovare"
                 let dead=foeHP<=0 ? enemy:player
                 dead.runAction(.rotateTo(x:CGFloat.pi/2,y:CGFloat(dead.eulerAngles.y),z:0,duration:0.45))
             }
@@ -635,7 +705,7 @@ final class FighterRig {
         let direction=owner.simdConvertVector(SIMD3<Float>(sin(angle),elevation,-cos(angle)),to:elbows[1])
         hands[1].simdOrientation=simd_quatf(from:SIMD3<Float>(0,1,0),to:norm(direction,SIMD3<Float>(0,1,0)))
     }
-    func pose(phase:Float,gait:Float,attack:Float?,side:Float,dodge:Float?,backward:Bool,guarding:Bool,reaction:Float) {
+    func pose(phase:Float,gait:Float,attack:Float?,side:Float,dodge:Float?,backward:Bool,guarding:Bool,reaction:Float,technique:EnemyTechnique = .slash) {
         var height:Float=0.98-0.055*gait+0.018*gait*cos(phase*2)
         var hipYaw:Float=0.09*gait*sin(phase),chestYaw:Float = -hipYaw*1.7
         var lean:Float = -0.10*gait,roll:Float=0.035*gait*sin(phase)
@@ -662,6 +732,30 @@ final class FighterRig {
             left=mixV(SIMD3<Float>(-0.35,-0.06,-0.03),left,wind*weight)
             angle=mix(0.40,(1.48-2.76*swing)*side,wind*weight)
             elevation=mix(0.27,mix(0.75,0.05,swing),wind*weight)
+            if technique == .thrust {
+                let draw=smooth(p/0.39),drive=smooth((p-0.39)/0.17),ret=smooth((p-0.65)/0.35)
+                let load=draw*(1-ret)
+                let start=SIMD3<Float>(0.43,0.12,0.17),end=SIMD3<Float>(0.18,0.22,-0.60)
+                right=mixV(mixV(readyHand,start,draw),end,drive)
+                right=mixV(right,readyHand,ret)
+                left=mixV(SIMD3<Float>(-0.35,-0.06,-0.03),SIMD3<Float>(-0.33,0.10,-0.29),load)
+                hipYaw = -0.22*load;chestYaw=0.21*load
+                lean = -0.23*drive*(1-ret);height=0.98-0.09*load
+                lf=(0.32*drive*(1-ret),0);rf=(-0.16*load,0)
+                angle=mix(0.40,0.02,load);elevation=mix(0.27,0.015,load)
+            } else if technique == .heavy {
+                let raise=smooth(p/0.47),chop=smooth((p-0.47)/0.19),ret=smooth((p-0.73)/0.27)
+                let load=raise*(1-ret)
+                let high=SIMD3<Float>(0.27,0.94,0.05),low=SIMD3<Float>(0.10,0.04,-0.51)
+                right=mixV(mixV(readyHand,high,raise),low,chop)
+                right=mixV(right,readyHand,ret)
+                left=mixV(SIMD3<Float>(-0.35,-0.06,-0.03),SIMD3<Float>(-0.20,0.45,-0.18),load)
+                hipYaw=0.08*load;chestYaw = -0.10*load
+                lean=(0.13*raise-0.42*chop)*(1-ret);height=0.98-0.14*chop*(1-ret)
+                lf=(0.25*load,0);rf=(-0.19*load,0)
+                angle=mix(0.40,0.10,load)
+                elevation=mix(0.27,mix(3.2,-0.54,chop),load)
+            }
         } else if let p=dodge {
             let prep=sin(clamp(p/0.18) * .pi/2)*(1-smooth((p-0.17)/0.15))
             let air=sin(clamp((p-0.18)/0.57) * .pi)
@@ -756,5 +850,42 @@ final class BladeRibbon {
         let geometry=SCNGeometry(sources:[source],elements:[element])
         geometry.materials=[material]
         node.geometry=geometry;node.isHidden=false
+    }
+}
+
+
+// Three enemy attacks with individual anticipation, contact and recovery windows.
+enum EnemyTechnique {
+    case slash, thrust, heavy
+    var duration:Float {
+        switch self {case .slash:return 0.76;case .thrust:return 0.89;case .heavy:return 1.28}
+    }
+    var activeStart:Float {
+        switch self {case .slash:return 0.37;case .thrust:return 0.45;case .heavy:return 0.52}
+    }
+    var activeEnd:Float {
+        switch self {case .slash:return 0.70;case .thrust:return 0.65;case .heavy:return 0.73}
+    }
+    var recovery:Float {
+        switch self {case .slash:return 0.50;case .thrust:return 0.60;case .heavy:return 0.92}
+    }
+    var damage:Float {
+        switch self {case .slash:return 14;case .thrust:return 17;case .heavy:return 26}
+    }
+    var guardCost:Float {
+        switch self {case .slash:return 8;case .thrust:return 13;case .heavy:return 32}
+    }
+    var chip:Float {
+        switch self {case .slash:return 3;case .thrust:return 4;case .heavy:return 7}
+    }
+    var telegraph:String {
+        switch self {case .slash:return "FENDENTE";case .thrust:return "AFFONDO";case .heavy:return "COLPO PESANTE"}
+    }
+    var color:UIColor {
+        switch self {
+        case .slash:return UIColor(red:1,green:0.48,blue:0.23,alpha:1)
+        case .thrust:return UIColor(red:1,green:0.82,blue:0.28,alpha:1)
+        case .heavy:return UIColor(red:1,green:0.24,blue:0.29,alpha:1)
+        }
     }
 }
