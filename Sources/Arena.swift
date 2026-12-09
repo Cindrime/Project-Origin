@@ -125,8 +125,8 @@ final class ArenaController: UIViewController {
         game.rendersContinuously=true
         scene.fogStartDistance=25;scene.fogEndDistance=67;scene.fogColor=game.backgroundColor
         buildWorld()
-        playerRig=FighterRig(owner:player,weapon:sword,color:UIColor(red:0.12,green:0.23,blue:0.36,alpha:1))
-        enemyRig=FighterRig(owner:enemy,weapon:foeSword,color:UIColor(red:0.37,green:0.10,blue:0.13,alpha:1))
+        playerRig=FighterRig(owner:player,weapon:sword,color:UIColor(red:0.12,green:0.23,blue:0.36,alpha:1),sentinel:false)
+        enemyRig=FighterRig(owner:enemy,weapon:foeSword,color:UIColor(red:0.37,green:0.10,blue:0.13,alpha:1),sentinel:true)
         scene.rootNode.addChildNode(player);scene.rootNode.addChildNode(enemy)
         player.position=v(0,0,3);enemy.position=v(0,0,-3);enemy.eulerAngles.y = .pi
         camera.camera=SCNCamera();camera.camera?.fieldOfView=65;camera.camera?.zFar=100
@@ -1180,12 +1180,17 @@ final class FighterRig {
     private var poseNodes:[SCNNode] {[pelvis,torso,head]+hips+knees+ankles+shoulders+elbows+hands}
     func resetBlend(){poseMode = -1;blendFrom.removeAll();blendElapsed=1;idleClock=0}
     let cloth:UIColor
-    let armor=UIColor(red:0.36,green:0.43,blue:0.53,alpha:1)
-    let trim=UIColor(red:0.75,green:0.56,blue:0.29,alpha:1)
+    let armor:UIColor
+    let trim:UIColor
+    let sentinel:Bool
+    let cape:WovenCape
     let leather=UIColor(red:0.12,green:0.10,blue:0.09,alpha:1)
     let skin=UIColor(red:0.69,green:0.47,blue:0.32,alpha:1)
-    init(owner:SCNNode,weapon:SCNNode,color:UIColor) {
-        self.owner=owner;self.weapon=weapon;cloth=color
+    init(owner:SCNNode,weapon:SCNNode,color:UIColor,sentinel:Bool=false) {
+        self.owner=owner;self.weapon=weapon;cloth=color;self.sentinel=sentinel
+        armor=sentinel ? UIColor(red:0.21,green:0.24,blue:0.28,alpha:1):UIColor(red:0.39,green:0.47,blue:0.58,alpha:1)
+        trim=sentinel ? UIColor(red:0.63,green:0.38,blue:0.21,alpha:1):UIColor(red:0.83,green:0.64,blue:0.32,alpha:1)
+        cape=WovenCape(color:color,sentinel:sentinel)
         owner.addChildNode(pelvis);pelvis.position=SCNVector3(0,0.96,0)
         torso.position=SCNVector3(0,0.12,0);pelvis.addChildNode(torso)
         ellipsoid(pelvis,SIMD3<Float>(0,0.02,0),SIMD3<Float>(0.245,0.16,0.18),leather)
@@ -1196,13 +1201,40 @@ final class FighterRig {
             ellipsoid(torso,SIMD3<Float>(side*0.155,0.42,-0.11),SIMD3<Float>(0.16,0.18,0.12),armor,0.7)
             ellipsoid(pelvis,SIMD3<Float>(side*0.20,-0.105,0),SIMD3<Float>(0.085,0.20,0.165),cloth)
         }
-        ellipsoid(torso,SIMD3<Float>(0,0.35,-0.192),SIMD3<Float>(0.050,0.13,0.025),trim,0.8)
+        torso.addChildNode(cape.node)
+        let breast=plate(torso,points:[[-0.27,0.49],[-0.18,0.60],[0,0.53],[0.18,0.60],[0.27,0.49],[0.21,0.22],[0,0.09],[-0.21,0.22]],depth:0.055,z:-0.177,color:armor)
+        breast.eulerAngles.x = -0.035
+        // The Wayfarer carries a narrow compass emblem; the Sentinel carries a split crest.
+        let emblem=sentinel ? [[-0.09,0.44],[0,0.53],[0.09,0.44],[0,0.23]]:[[-0.055,0.37],[0,0.53],[0.055,0.37],[0,0.20]]
+        _=plate(torso,points:emblem,depth:0.015,z:-0.226,color:trim)
+        for i in 0..<3 {
+            let y=Float(0.13)+Float(i)*0.07
+            _=plate(torso,points:[[-0.18,Double(y)],[-0.15,Double(y+0.055)],[0.15,Double(y+0.055)],[0.18,Double(y)],[0,Double(y-0.025)]],depth:0.04,z:-0.151,color:armor)
+        }
         ellipsoid(torso,SIMD3<Float>(0,0.61,0),SIMD3<Float>(0.10,0.12,0.10),leather)
         torso.addChildNode(head);head.position=SCNVector3(0,0.76,0)
         ellipsoid(head,SIMD3<Float>(0,0,0),SIMD3<Float>(0.145,0.19,0.14),skin)
         ellipsoid(head,SIMD3<Float>(0,0.04,0.018),SIMD3<Float>(0.158,0.19,0.15),armor,0.65)
-        ellipsoid(head,SIMD3<Float>(0,-0.018,-0.083),SIMD3<Float>(0.115,0.125,0.085),skin)
-        ellipsoid(head,SIMD3<Float>(0,0.035,-0.13),SIMD3<Float>(0.135,0.036,0.042),trim,0.8)
+        let face=plate(head,points:[[-0.133,0.105],[0.133,0.105],[0.125,-0.075],[0,-0.155],[-0.125,-0.075]],depth:0.055,z:-0.133,color:armor)
+        face.eulerAngles.x = 0.035
+        let visor=SCNBox(width:0.227,height:0.030,length:0.021,chamferRadius:0.008)
+        add(visor,to:head,at:SIMD3<Float>(0,0.045,-0.171),color:leather)
+        let eye=SCNBox(width:0.171,height:0.009,length:0.010,chamferRadius:0.003)
+        let eyeNode=add(eye,to:head,at:SIMD3<Float>(0,0.047,-0.183),color:sentinel ? UIColor(red:1,green:0.43,blue:0.18,alpha:1):UIColor(red:0.45,green:0.80,blue:1,alpha:1))
+        eyeNode.geometry?.firstMaterial?.emission.contents=eyeNode.geometry?.firstMaterial?.diffuse.contents
+        for side:Float in [-1,1] {
+            _=plate(head,points:[[Double(side*0.12),0.12],[Double(side*0.17),0.06],[Double(side*0.12),-0.12],[Double(side*0.07),-0.065]],depth:0.028,z:-0.105,color:trim)
+        }
+        if sentinel {
+            let crest=SCNBox(width:0.075,height:0.16,length:0.28,chamferRadius:0.022)
+            add(crest,to:head,at:SIMD3<Float>(0,0.19,0.025),color:trim,metal:0.6)
+            for side:Float in [-1,1] {
+                let fin=add(SCNCone(topRadius:0.009,bottomRadius:0.043,height:0.16),to:head,at:SIMD3<Float>(side*0.128,0.15,0.02),color:armor,metal:0.7)
+                fin.eulerAngles.z = -side*0.30
+            }
+        } else {
+            add(SCNBox(width:0.034,height:0.115,length:0.26,chamferRadius:0.012),to:head,at:SIMD3<Float>(0,0.16,0.005),color:trim,metal:0.8)
+        }
         for i in 0..<2 {
             let side:Float=i==0 ? -1:1
             hips[i].position=SCNVector3(side*0.17,-0.025,0);pelvis.addChildNode(hips[i])
@@ -1210,22 +1242,39 @@ final class FighterRig {
             knees[i].position=SCNVector3(0,-thigh,0);hips[i].addChildNode(knees[i])
             ellipsoid(knees[i],SIMD3<Float>(0,0,-0.045),SIMD3<Float>(0.108,0.105,0.078),armor,0.65)
             limb(knees[i],length:shin,top:0.088,bottom:0.066,color:armor,metal:0.55)
+            _=plate(knees[i],points:[[-0.075,-0.09],[0.075,-0.09],[0.055,-0.36],[0,-0.40],[-0.055,-0.36]],depth:0.035,z:-0.07,color:armor)
+            _=plate(knees[i],points:[[-0.014,-0.11],[0.014,-0.11],[0.010,-0.34],[0,-0.37],[-0.010,-0.34]],depth:0.012,z:-0.093,color:trim)
             ankles[i].position=SCNVector3(0,-shin,0);knees[i].addChildNode(ankles[i])
             ellipsoid(ankles[i],SIMD3<Float>(0,-0.04,-0.095),SIMD3<Float>(0.094,0.067,0.18),leather)
             ellipsoid(ankles[i],SIMD3<Float>(0,-0.04,-0.17),SIMD3<Float>(0.092,0.05,0.105),armor,0.45)
             shoulders[i].position=SCNVector3(side*0.32,0.48,0);torso.addChildNode(shoulders[i])
             ellipsoid(shoulders[i],SIMD3<Float>(side*0.018,-0.025,0),SIMD3<Float>(0.15,0.13,0.14),armor,0.65)
             limb(shoulders[i],length:upper,top:0.094,bottom:0.069,color:cloth)
+            for k in 0..<3 {
+                let y:Float = -0.045-Float(k)*0.057
+                let scale:Float=1-Float(k)*0.11
+                let shell=ellipsoid(shoulders[i],SIMD3<Float>(side*0.045,y,0.005),SIMD3<Float>((sentinel ? 0.185:0.151)*scale,0.062,0.155*scale),armor,0.7)
+                shell.eulerAngles.z = side*0.20
+            }
+            if sentinel {
+                let point=add(SCNCone(topRadius:0.004,bottomRadius:0.055,height:0.17),to:shoulders[i],at:SIMD3<Float>(side*0.13,0.045,0),color:trim,metal:0.7)
+                point.eulerAngles.z = -side*0.76
+            }
             elbows[i].position=SCNVector3(0,-upper,0);shoulders[i].addChildNode(elbows[i])
             ellipsoid(elbows[i],SIMD3<Float>(0,0,0),SIMD3<Float>(0.075,0.076,0.075),leather)
             limb(elbows[i],length:fore,top:0.078,bottom:0.06,color:armor,metal:0.55)
+            for y:Float in [-0.08,-0.24] {
+                add(SCNCylinder(radius:0.083,height:0.028),to:elbows[i],at:SIMD3<Float>(0,y,0),color:trim,metal:0.7)
+            }
             hands[i].position=SCNVector3(0,-fore,0);elbows[i].addChildNode(hands[i])
             ellipsoid(hands[i],SIMD3<Float>(0,0,0),SIMD3<Float>(0.066,0.075,0.065),leather)
         }
         hands[1].addChildNode(weapon)
-        let blade=SCNBox(width:0.096,height:1.04,length:0.033,chamferRadius:0.012)
-        add(blade,to:weapon,at:SIMD3<Float>(0,0.72,0),color:UIColor(white:0.83,alpha:1),metal:0.88)
-        add(SCNPyramid(width:0.096,height:0.19,length:0.033),to:weapon,at:SIMD3<Float>(0,1.31,0),color:armor,metal:0.8)
+        let blade=ForgedBlade.mesh(width:sentinel ? 0.145:0.108)
+        add(blade,to:weapon,at:SIMD3<Float>(0,0,0),color:UIColor(white:0.83,alpha:1),metal:0.88)
+        let fuller=SCNBox(width:0.024,height:0.86,length:0.008,chamferRadius:0.003)
+        add(fuller,to:weapon,at:SIMD3<Float>(0,0.72,0.021),color:trim,metal:0.75)
+        add(SCNBox(width:0.024,height:0.86,length:0.008,chamferRadius:0.003),to:weapon,at:SIMD3<Float>(0,0.72,-0.021),color:trim,metal:0.75)
         add(SCNBox(width:0.31,height:0.075,length:0.085,chamferRadius:0.025),to:weapon,at:SIMD3<Float>(0,0.19,0),color:trim,metal:0.75)
         add(SCNCylinder(radius:0.033,height:0.28),to:weapon,at:SIMD3<Float>(0,0.01,0),color:leather)
         ellipsoid(weapon,SIMD3<Float>(0,-0.14,0),SIMD3<Float>(0.047,0.047,0.047),trim,0.8)
@@ -1238,6 +1287,17 @@ final class FighterRig {
     @discardableResult func ellipsoid(_ p:SCNNode,_ pos:SIMD3<Float>,_ size:SIMD3<Float>,_ c:UIColor,_ metal:CGFloat=0)->SCNNode {
         let g=SCNSphere(radius:1);g.segmentCount=16
         let n=add(g,to:p,at:pos,color:c,metal:metal);n.simdScale=size;return n
+    }
+    @discardableResult func plate(_ p:SCNNode,points:[[Double]],depth:CGFloat,z:Float,color:UIColor)->SCNNode {
+        let path=UIBezierPath()
+        for (i,p) in points.enumerated(){
+            let q=CGPoint(x:CGFloat(p[0]),y:CGFloat(p[1]))
+            if i==0 {path.move(to:q)} else {path.addLine(to:q)}
+        }
+        path.close()
+        let shape=SCNShape(path:path,extrusionDepth:depth)
+        shape.chamferRadius=min(0.008,depth*0.18)
+        return add(shape,to:p,at:SIMD3<Float>(0,0,z),color:color,metal:0.65)
     }
     func limb(_ p:SCNNode,length:Float,top:Float,bottom:Float,color:UIColor,metal:CGFloat=0) {
         let g=SCNCone(topRadius:CGFloat(top),bottomRadius:CGFloat(bottom),height:CGFloat(length*0.86));g.radialSegmentCount=14
@@ -1411,6 +1471,7 @@ final class FighterRig {
         arm(0,target:left,pole:SIMD3<Float>(-1,-0.35,0.35))
         arm(1,target:right,pole:SIMD3<Float>(1,-0.35,0.35))
         aimSword(angle:angle,elevation:elevation)
+        cape.update(dt:dt,gait:gait,turn:chestYaw,dodge:dodge,reaction:reaction)
         // Crossfade only when the action changes; the actual pose remains the collision pose.
         if blendFrom.count==nodes.count && blendElapsed<0.12 {
             blendElapsed=min(0.12,blendElapsed+max(0,dt))
@@ -1825,5 +1886,98 @@ final class TrainingDebug {
         playerNodes=spheres(player,nodes:playerNodes,color:.cyan)
         enemyNodes=spheres(enemy,nodes:enemyNodes,color:.magenta)
         blade(bladeNodes[0],playerBlade);blade(bladeNodes[1],enemyBlade)
+    }
+}
+
+
+// Original continuous cloth surface. The shoulder edge stays attached to the rig;
+// the lower edge responds to acceleration, dodging and torso motion.
+final class WovenCape {
+    let node=SCNNode()
+    private let material=SCNMaterial()
+    private let rows=10,columns=7
+    private var triangles:[UInt16]=[]
+    private var time:Float=0,elapsed:Float=0,flow:Float=0,twist:Float=0
+    private let length:Float
+    init(color:UIColor,sentinel:Bool) {
+        length=sentinel ? 0.84:1.04
+        material.lightingModel = .physicallyBased
+        material.diffuse.contents=color
+        material.roughness.contents=0.93;material.isDoubleSided=true
+        for y in 0..<rows-1 {
+            for x in 0..<columns-1 {
+                let a=UInt16(y*columns+x),b=a+1,c=a+UInt16(columns),d=c+1
+                triangles.append(contentsOf:[a,c,b,b,c,d])
+            }
+        }
+        node.name=sentinel ? "Sentinel mantle":"Wayfarer mantle"
+        rebuild()
+    }
+    func update(dt:Float,gait:Float,turn:Float,dodge:Float?,reaction:Float) {
+        let delta=max(0,min(0.05,dt))
+        time=(time+delta).truncatingRemainder(dividingBy:120)
+        let burst=dodge.map{max(0,sin($0 * .pi))} ?? 0
+        let target=max(0,min(1,gait*0.64+burst*0.72+reaction*0.24))
+        flow+=(target-flow)*(1-exp(-delta*8))
+        twist+=(max(-0.65,min(0.65,turn))-twist)*(1-exp(-delta*7))
+        elapsed+=delta
+        if elapsed>=1.0/30 {elapsed=0;rebuild()}
+    }
+    private func rebuild() {
+        var positions:[SIMD3<Float>]=[]
+        for y in 0..<rows {
+            let v=Float(y)/Float(rows-1)
+            for x in 0..<columns {
+                let u=Float(x)/Float(columns-1)*2-1
+                let width:Float=0.245+0.13*v
+                let wave=sin(u*8.6+time*3.1-v*4.4)*0.032*v
+                let flare=0.10*v+flow*0.27*v*v
+                let lift=flow*0.18*v*v
+                let hem=0.08*abs(u)*v*v
+                positions.append(SIMD3<Float>(u*width+twist*0.23*v*v,0.43-length*v+lift+hem,0.195+flare+wave+0.025*abs(u)))
+            }
+        }
+        var normals=Array(repeating:SIMD3<Float>(0,0,0),count:positions.count)
+        for k in stride(from:0,to:triangles.count,by:3) {
+            let a=Int(triangles[k]),b=Int(triangles[k+1]),c=Int(triangles[k+2])
+            let n=simd_cross(positions[b]-positions[a],positions[c]-positions[a])
+            normals[a]+=n;normals[b]+=n;normals[c]+=n
+        }
+        let v=positions.map{SCNVector3($0.x,$0.y,$0.z)}
+        let n=normals.map{p -> SCNVector3 in
+            let q=simd_length_squared(p)>0.000001 ? simd_normalize(p):SIMD3<Float>(0,0,1)
+            return SCNVector3(q.x,q.y,q.z)
+        }
+        let geometry=SCNGeometry(sources:[SCNGeometrySource(vertices:v),SCNGeometrySource(normals:n)],elements:[SCNGeometryElement(indices:triangles,primitiveType:.triangles)])
+        geometry.materials=[material];node.geometry=geometry
+    }
+}
+
+// Faceted sword with beveled edges and a continuous taper to the same collision tip.
+enum ForgedBlade {
+    static func mesh(width:Float)->SCNGeometry {
+        let stations:[(Float,Float,Float)]=[(0.20,width*0.50,0.020),(0.38,width*0.49,0.022),(1.05,width*0.40,0.018),(1.24,width*0.32,0.014),(1.40,0.001,0.001)]
+        var v:[SCNVector3]=[],n:[SCNVector3]=[],idx:[UInt16]=[]
+        func point(_ station:(Float,Float,Float),_ side:Int)->SIMD3<Float>{
+            let (y,w,d)=station
+            switch side {
+            case 0:return SIMD3<Float>(w,y,0)
+            case 1:return SIMD3<Float>(0,y,d)
+            case 2:return SIMD3<Float>(-w,y,0)
+            default:return SIMD3<Float>(0,y,-d)
+            }
+        }
+        for i in 0..<stations.count-1 {
+            for k in 0..<4 {
+                let a=point(stations[i],k),b=point(stations[i+1],k)
+                let c=point(stations[i+1],(k+1)%4),d=point(stations[i],(k+1)%4)
+                let cross=simd_cross(b-a,c-a)
+                let normal=simd_length_squared(cross)>0.00000001 ? simd_normalize(cross):SIMD3<Float>(0,0,1)
+                let start=UInt16(v.count)
+                for p in [a,b,c,d] {v.append(SCNVector3(p.x,p.y,p.z));n.append(SCNVector3(normal.x,normal.y,normal.z))}
+                idx.append(contentsOf:[start,start+1,start+2,start,start+2,start+3])
+            }
+        }
+        return SCNGeometry(sources:[SCNGeometrySource(vertices:v),SCNGeometrySource(normals:n)],elements:[SCNGeometryElement(indices:idx,primitiveType:.triangles)])
     }
 }
