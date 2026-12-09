@@ -33,7 +33,11 @@ final class ArenaController: UIViewController {
     let playerTrail=BladeRibbon(tint:UIColor(red:1,green:0.80,blue:0.43,alpha:1))
     let enemyTrail=BladeRibbon(tint:UIColor(red:1,green:0.35,blue:0.28,alpha:1))
     var sparks:[ArenaSpark]=[]
-    let attackDuration:Float=0.76
+    var playerMove:EnemyTechnique = .slash
+    var comboGrace:Float=0
+    var attackDuration:Float {playerMove.duration}
+    var attackCost:Float {combo==2 ? 19:15}
+    var attackDamage:Float {playerMove == .thrust ? 30:22}
     let playerVitals=VitalPanel(title:"VIANDANTE",showStamina:true)
     let enemyVitals=VitalPanel(title:"SENTINELLA",showStamina:false)
     let hint = UILabel()
@@ -227,18 +231,21 @@ final class ArenaController: UIViewController {
     }
     @objc func attackPressed(){
         guard !ended && dodgeTime<=0 && !guardHeld else{return}
-        if attackTime>0 { if attackTime<0.30 {attackBuffered=true};return }
-        guard stamina>=15 else{return}
+        if attackTime>0 { if attackTime<attackDuration*0.52 {attackBuffered=true};return }
+        if comboGrace<=0 {combo=0}
+        guard stamina>=attackCost else{return}
         let ex=enemy.position.x-player.position.x, ez=enemy.position.z-player.position.z
         let targetHeading=atan2(-ex,-ez)
         let difference=atan2(sin(targetHeading-heading),cos(targetHeading-heading))
         if targetLocked || (hypot(ex,ez)<2.7 && abs(difference)<0.62) {heading=targetHeading}
-        attackHeading=heading;attackTime=attackDuration;stamina-=15;staminaDelay=0.62;hitDone=false;playerBlade=nil
+        playerMove=combo==2 ? .thrust:.slash
+        attackHeading=heading;attackTime=attackDuration
+        stamina-=attackCost;staminaDelay=0.62;hitDone=false;playerBlade=nil;comboGrace=0
         feedback.impactOccurred()
     }
     @objc func dodgePressed(){
         guard !ended && stamina>=22 && dodgeTime<=0 else{return}
-        attackTime=0;attackBuffered=false;guardHeld=false;playerBlade=nil
+        attackTime=0;attackBuffered=false;guardHeld=false;playerBlade=nil;combo=0;comboGrace=0;playerMove = .slash
         let jx=Float(joystick.x),jy=Float(joystick.y),m=hypot(jx,jy)
         dodgeBackward=m<=0.10
         if m>0.10 {
@@ -255,7 +262,7 @@ final class ArenaController: UIViewController {
         }
     }
     @objc func guardOff(){guardHeld=false;guardAge=99}
-    @objc func resetPressed(){hp=100;foeHP=100;stamina=100;ended=false;attackTime=0;dodgeTime=0;enemyAttack=1.5;invulnerable=0;player.position=v(0,0,3);enemy.position=v(0,0,-3);player.opacity=1;enemy.opacity=1;player.eulerAngles=v(0,0,0);enemy.eulerAngles=v(0,.pi,0);heading=0;vx=0;vz=0;stride=0;guardHeld=false;attackBuffered=false;combo=0;dodgeElapsed=0;enemyPhase=0;enemyGait=0;playerReaction=0;enemyReaction=0;enemySwinging=false;enemyHitDone=false;enemyHeading = .pi;playerBlade=nil;enemyBlade=nil;player.removeAllActions();enemy.removeAllActions();hint.text="ORIGIN  /  ARENA";enemyStagger=0;enemyMove = .slash;enemyTurn=0;enemyRecover=0;enemyRecoverTotal=0;enemyOrbitSide=1;targetLocked=false;cameraYaw=0;cameraPitch=0;playerGaitDirection=SIMD2<Float>(0,1);enemyGaitDirection=SIMD2<Float>(0,1);refreshLockButton();enemyStatus.text="SENTINELLA  •  OSSERVA";guardAge=99;staminaDelay=0;impactPause=0;cameraKick=0;combatNoticeTime=0;combatNotice.alpha=0;enemyWarning.isHidden=true;playerTrail.reset();enemyTrail.reset();for spark in sparks {spark.node.removeFromParentNode()};sparks.removeAll()}
+    @objc func resetPressed(){hp=100;foeHP=100;stamina=100;ended=false;attackTime=0;dodgeTime=0;enemyAttack=1.5;invulnerable=0;player.position=v(0,0,3);enemy.position=v(0,0,-3);player.opacity=1;enemy.opacity=1;player.eulerAngles=v(0,0,0);enemy.eulerAngles=v(0,.pi,0);heading=0;vx=0;vz=0;stride=0;guardHeld=false;attackBuffered=false;combo=0;comboGrace=0;playerMove = .slash;dodgeElapsed=0;playerRig.resetBlend();enemyRig.resetBlend();enemyPhase=0;enemyGait=0;playerReaction=0;enemyReaction=0;enemySwinging=false;enemyHitDone=false;enemyHeading = .pi;playerBlade=nil;enemyBlade=nil;player.removeAllActions();enemy.removeAllActions();hint.text="ORIGIN  /  ARENA";enemyStagger=0;enemyMove = .slash;enemyTurn=0;enemyRecover=0;enemyRecoverTotal=0;enemyOrbitSide=1;targetLocked=false;cameraYaw=0;cameraPitch=0;playerGaitDirection=SIMD2<Float>(0,1);enemyGaitDirection=SIMD2<Float>(0,1);refreshLockButton();enemyStatus.text="SENTINELLA  •  OSSERVA";guardAge=99;staminaDelay=0;impactPause=0;cameraKick=0;combatNoticeTime=0;combatNotice.alpha=0;enemyWarning.isHidden=true;playerTrail.reset();enemyTrail.reset();for spark in sparks {spark.node.removeFromParentNode()};sparks.removeAll()}
     func distance()->Float { hypot(player.position.x-enemy.position.x,player.position.z-enemy.position.z) }
     func clamp(_ n:SCNNode){let r=hypot(n.position.x,n.position.z);if r>10.9{n.position.x *= 10.9/r;n.position.z *= 10.9/r}}
     func moveBody(_ node:SCNNode, dx:Float, dz:Float, other:SCNNode) {
@@ -278,20 +285,39 @@ final class ArenaController: UIViewController {
         let b=weapon.convertPosition(v(0,1.40,0),to:nil)
         return (SIMD3<Float>(a.x,a.y,a.z),SIMD3<Float>(b.x,b.y,b.z))
     }
-    func bladeHits(_ current:(SIMD3<Float>,SIMD3<Float>), previous:(SIMD3<Float>,SIMD3<Float>)?, target:FighterRig)->Bool {
+    // Sweep the blade AND the moving articulated hurt volumes over the same frame.
+    // The returned point lies on the blade at the detected moment of contact.
+    func contactSlice(old:Float,new:Float,start:Float,end:Float)->ClosedRange<Float>? {
+        if new<start || old>end || new<=old {return nil}
+        let a=max(0,min(1,(start-old)/(new-old)))
+        let b=max(0,min(1,(end-old)/(new-old)))
+        return a<=b ? a...b:nil
+    }
+    func bladeContact(_ current:(SIMD3<Float>,SIMD3<Float>), previous:(SIMD3<Float>,SIMD3<Float>)?, target:FighterRig, oldSpheres:[(SIMD3<Float>,Float)], window:ClosedRange<Float>)->SIMD3<Float>? {
         let old=previous ?? current
-        let travel=max(simd_distance(old.0,current.0),simd_distance(old.1,current.1))
-        let steps=min(32,max(1,Int(ceil(travel/0.055))))
         let spheres=target.hurtSpheres()
+        let paired=oldSpheres.count==spheres.count
+        var targetTravel:Float=0
+        if paired {
+            for i in spheres.indices {targetTravel=max(targetTravel,simd_distance(oldSpheres[i].0,spheres[i].0))}
+        }
+        let travel=max(simd_distance(old.0,current.0),simd_distance(old.1,current.1))+targetTravel
+        let steps=min(48,max(1,Int(ceil(travel/0.035))))
         for i in 0...steps {
-            let t=Float(i)/Float(steps)
+            let t=window.lowerBound+(window.upperBound-window.lowerBound)*Float(i)/Float(steps)
             let a=old.0+(current.0-old.0)*t,b=old.1+(current.1-old.1)*t,d=b-a
-            for (c,radius) in spheres {
-                let u=max(0,min(1,simd_dot(c-a,d)/max(0.000001,simd_length_squared(d))))
-                if simd_length_squared(c-(a+d*u))<=radius*radius{return true}
+            let length=max(0.000001,simd_length_squared(d))
+            for j in spheres.indices {
+                let (end,r)=spheres[j]
+                let start=paired ? oldSpheres[j].0:end
+                let c=start+(end-start)*t
+                let u=max(0,min(1,simd_dot(c-a,d)/length))
+                let point=a+d*u
+                let radius=r+0.035
+                if simd_length_squared(c-point)<=radius*radius{return point}
             }
         }
-        return false
+        return nil
     }
     func configureCombatEffects() {
         scene.rootNode.addChildNode(playerTrail.node)
@@ -371,6 +397,11 @@ final class ArenaController: UIViewController {
             guardAge=min(99,guardAge+dt)
             staminaDelay=max(0,staminaDelay-dt)
             enemyStagger=max(0,enemyStagger-dt)
+            if attackTime<=0 {
+                comboGrace=max(0,comboGrace-dt)
+                if comboGrace<=0 {combo=0}
+            }
+            let oldPlayerHurt=playerRig.hurtSpheres(),oldEnemyHurt=enemyRig.hurtSpheres()
             let jx=Float(joystick.x),jy=Float(joystick.y),mag=min(1,hypot(jx,jy))
             let input:Float=mag>0.10 ? (mag-0.10)/0.90:0
             let ux=mag>0.10 ? jx/mag*input:0,uy=mag>0.10 ? jy/mag*input:0
@@ -459,13 +490,15 @@ final class ArenaController: UIViewController {
             }
             enemyGait+=(min(1,foeMoved/max(dt,0.001)/3.5)-enemyGait)*(1-exp(-dt*13))
             let swinging=attackTime>0
+            let oldAP=swinging ? 1-attackTime/attackDuration:0
+            let oldEP=enemySwinging ? 1-enemyAttack/enemyMove.duration:0
             if swinging {attackTime=max(0,attackTime-dt)}
             if enemySwinging {enemyAttack=max(0,enemyAttack-dt)}
             let ap=swinging ? 1-attackTime/attackDuration:0
             let ep=enemySwinging ? 1-enemyAttack/enemyMove.duration:0
             playerReaction=max(0,playerReaction-dt*3.8);enemyReaction=max(0,enemyReaction-dt*3.8)
-            playerRig.pose(phase:phase,gait:stride,attack:swinging ? ap:nil,side:combo%2==0 ? 1:-1,dodge:dodging ? dashP:nil,backward:dodgeBackward,guarding:guardHeld,reaction:playerReaction,direction:playerGaitDirection)
-            enemyRig.pose(phase:enemyPhase,gait:enemyGait,attack:enemySwinging ? ep:nil,side:enemyTurn%2==0 ? -1:1,dodge:nil,backward:false,guarding:false,reaction:max(enemyReaction,min(1,enemyStagger*1.1)),technique:enemyMove,direction:enemyGaitDirection)
+            playerRig.pose(phase:phase,gait:stride,attack:swinging ? ap:nil,side:combo%2==0 ? 1:-1,dodge:dodging ? dashP:nil,backward:dodgeBackward,guarding:guardHeld,reaction:playerReaction,technique:playerMove,direction:playerGaitDirection,dt:dt)
+            enemyRig.pose(phase:enemyPhase,gait:enemyGait,attack:enemySwinging ? ep:nil,side:enemyTurn%2==0 ? -1:1,dodge:nil,backward:false,guarding:false,reaction:max(enemyReaction,min(1,enemyStagger*1.1)),technique:enemyMove,direction:enemyGaitDirection,dt:dt)
             enemyWarning.isHidden = !enemySwinging || ep>=enemyMove.activeStart
             if !enemyWarning.isHidden {
                 enemyWarning.position=v(enemy.position.x,0.035,enemy.position.z)
@@ -475,27 +508,30 @@ final class ArenaController: UIViewController {
                 let scale:Float=(enemyMove == .heavy ? 1.48:1.18)-0.18*anticipation
                 enemyWarning.scale=v(scale,1,scale)
             }
-            playerTrail.update(pose:swinging && ap>=0.30 && ap<=0.72 ? bladePose(sword):nil,dt:dt)
+            playerTrail.update(pose:swinging && ap>=playerMove.activeStart-0.05 && ap<=playerMove.activeEnd+0.05 ? bladePose(sword):nil,dt:dt)
             enemyTrail.update(pose:enemySwinging && ep>=enemyMove.activeStart-0.05 && ep<=enemyMove.activeEnd+0.05 ? bladePose(foeSword):nil,dt:dt)
             if swinging {
                 let blade=bladePose(sword)
-                if ap>=0.37 && ap<=0.70 && !hitDone && bladeHits(blade,previous:playerBlade,target:enemyRig) {
-                    hitDone=true;foeHP=max(0,foeHP-22);enemyReaction=1;feedback.impactOccurred()
-                    impact(at:(blade.0+blade.1)*0.5,color:gold,strong:false)
-                    notice("COLPO  ·  22",color:gold)
+                if !hitDone, let window=contactSlice(old:oldAP,new:ap,start:playerMove.activeStart,end:playerMove.activeEnd),
+                   let point=bladeContact(blade,previous:playerBlade,target:enemyRig,oldSpheres:oldEnemyHurt,window:window) {
+                    let damage=attackDamage
+                    hitDone=true;foeHP=max(0,foeHP-damage);enemyReaction=1;feedback.impactOccurred()
+                    impact(at:point,color:gold,strong:playerMove == .thrust)
+                    notice((playerMove == .thrust ? "FINALE COMBO":"COLPO")+"  ·  \(Int(damage))",color:gold)
                     let ax=enemy.position.x-player.position.x,az=enemy.position.z-player.position.z
                     let d=max(0.01,hypot(ax,az))
                     moveBody(enemy,dx:ax/d*0.20,dz:az/d*0.20,other:player)
                 }
                 playerBlade=blade
                 if attackTime<=0 {
-                    playerBlade=nil;combo=(combo+1)%2
+                    playerBlade=nil;combo=(combo+1)%3;comboGrace=0.84
                     if attackBuffered {attackBuffered=false;attackPressed()}
                 }
             } else {playerBlade=nil}
             if enemySwinging && foeHP>0 {
                 let blade=bladePose(foeSword)
-                if ep>=enemyMove.activeStart && ep<=enemyMove.activeEnd && !enemyHitDone && bladeHits(blade,previous:enemyBlade,target:playerRig) {
+                if !enemyHitDone, let window=contactSlice(old:oldEP,new:ep,start:enemyMove.activeStart,end:enemyMove.activeEnd),
+                   let point=bladeContact(blade,previous:enemyBlade,target:playerRig,oldSpheres:oldPlayerHurt,window:window) {
                     enemyHitDone=true
                     if invulnerable>0 {
                         notice("SCHIVATA PERFETTA",color:UIColor(red:0.55,green:0.87,blue:1,alpha:1))
@@ -503,7 +539,6 @@ final class ArenaController: UIViewController {
                         let ax=enemy.position.x-player.position.x,az=enemy.position.z-player.position.z
                         let facing=(-sin(player.eulerAngles.y)*ax-cos(player.eulerAngles.y)*az)/max(0.01,hypot(ax,az))
                         let blocked=guardHeld && stamina>=8 && facing>0.35
-                        let point=(blade.0+blade.1)*0.5
                         if blocked && guardAge<=0.19 {
                             stamina=min(100,stamina+10);staminaDelay=0.2
                             enemyStagger=0.95;enemyReaction=1;recoverEnemy(true)
@@ -558,7 +593,7 @@ final class ArenaController: UIViewController {
             targetMarker.isHidden = !visible
             if visible {targetMarker.center=game.convert(CGPoint(x:CGFloat(p.x),y:CGFloat(p.y)),to:view)}
         } else {targetMarker.isHidden=true}
-        attackButton?.refresh(attackTime/attackDuration,ready:!ended && stamina>=15 && dodgeTime<=0 && !guardHeld,active:attackTime>0)
+        attackButton?.refresh(attackTime/attackDuration,ready:!ended && stamina>=attackCost && dodgeTime<=0 && !guardHeld,active:attackTime>0)
         dodgeButton?.refresh(dodgeTime/dodgeDuration,ready:!ended && stamina>=22,active:dodgeTime>0)
         guardButton?.refresh(0,ready:!ended && stamina>=8 && dodgeTime<=0 && attackTime<=0,active:guardHeld)
         playerVitals.refresh(health:hp,stamina:stamina,dt:realDT)
@@ -672,6 +707,11 @@ final class FighterRig {
     let hips=[SCNNode(),SCNNode()], knees=[SCNNode(),SCNNode()], ankles=[SCNNode(),SCNNode()]
     let shoulders=[SCNNode(),SCNNode()], elbows=[SCNNode(),SCNNode()], hands=[SCNNode(),SCNNode()]
     let thigh:Float=0.44, shin:Float=0.44, upper:Float=0.32, fore:Float=0.33
+    private var poseMode:Int = -1
+    private var blendFrom:[simd_quatf]=[]
+    private var blendHeight:Float=0, blendElapsed:Float=1, idleClock:Float=0
+    private var poseNodes:[SCNNode] {[pelvis,torso,head]+hips+knees+ankles+shoulders+elbows+hands}
+    func resetBlend(){poseMode = -1;blendFrom.removeAll();blendElapsed=1;idleClock=0}
     let cloth:UIColor
     let armor=UIColor(red:0.36,green:0.43,blue:0.53,alpha:1)
     let trim=UIColor(red:0.75,green:0.56,blue:0.29,alpha:1)
@@ -784,7 +824,24 @@ final class FighterRig {
         let direction=owner.simdConvertVector(SIMD3<Float>(sin(angle),elevation,-cos(angle)),to:elbows[1])
         hands[1].simdOrientation=simd_quatf(from:SIMD3<Float>(0,1,0),to:norm(direction,SIMD3<Float>(0,1,0)))
     }
-    func pose(phase:Float,gait:Float,attack:Float?,side:Float,dodge:Float?,backward:Bool,guarding:Bool,reaction:Float,technique:EnemyTechnique = .slash,direction:SIMD2<Float> = SIMD2<Float>(0,1)) {
+    func pose(phase:Float,gait:Float,attack:Float?,side:Float,dodge:Float?,backward:Bool,guarding:Bool,reaction:Float,technique:EnemyTechnique = .slash,direction:SIMD2<Float> = SIMD2<Float>(0,1),dt:Float=0) {
+        let mode:Int
+        if attack != nil {
+            switch technique {
+            case .slash:mode=side>0 ? 1:2
+            case .thrust:mode=3
+            case .heavy:mode=4
+            }
+        } else if dodge != nil {mode=5}
+        else if guarding {mode=6}
+        else {mode=0}
+        let nodes=poseNodes
+        if poseMode<0 {poseMode=mode;blendElapsed=1}
+        else if poseMode != mode {
+            blendFrom=nodes.map{$0.simdOrientation}
+            blendHeight=pelvis.position.y;blendElapsed=0;poseMode=mode
+        }
+        idleClock=(idleClock+max(0,dt)*2.1).truncatingRemainder(dividingBy:2 * Float.pi)
         var height:Float=0.98-0.055*gait+0.018*gait*cos(phase*2)
         var hipYaw:Float=0.09*gait*sin(phase),chestYaw:Float = -hipYaw*1.7
         var lean:Float = -0.10*gait,roll:Float=0.035*gait*sin(phase)
@@ -792,6 +849,12 @@ final class FighterRig {
         var left=SIMD3<Float>(-0.35,-0.06,-0.03-0.16*gait*sin(phase))
         var right=SIMD3<Float>(0.37,-0.025,-0.21+0.09*gait*sin(phase))
         var angle:Float=0.40,elevation:Float=0.27
+        if mode==0 {
+            let breathing=sin(idleClock)*(1-gait)
+            height+=0.008*breathing
+            lean+=0.016*breathing
+            right.y+=0.012*breathing;left.y+=0.008*breathing
+        }
         if let p=attack {
             let wind=smooth(p/0.30),swing=smooth((p-0.30)/0.31),recover=smooth((p-0.66)/0.34),weight=1-recover
             let yaw=(1.34*wind-2.52*swing)*side
@@ -868,6 +931,11 @@ final class FighterRig {
                 lateralLeft=min(0.10,a.0*direction.x);lateralRight=max(-0.10,b.0*direction.x)
             }
         }
+        // Keep the planted ankle inside the reachable leg envelope instead of hovering.
+        let reach=thigh+shin-0.009
+        let leftDown=sqrt(max(0.04,reach*reach-lf.0*lf.0-lateralLeft*lateralLeft))
+        let rightDown=sqrt(max(0.04,reach*reach-rf.0*rf.0-lateralRight*lateralRight))
+        height=min(height,min(leftDown+0.13+lf.1,rightDown+0.13+rf.1))
         pelvis.position.y=height
         pelvis.eulerAngles=SCNVector3(0,hipYaw,0)
         torso.eulerAngles=SCNVector3(lean+0.28*reaction,chestYaw,roll+0.10*reaction)
@@ -876,6 +944,15 @@ final class FighterRig {
         arm(0,target:left,pole:SIMD3<Float>(-1,-0.35,0.35))
         arm(1,target:right,pole:SIMD3<Float>(1,-0.35,0.35))
         aimSword(angle:angle,elevation:elevation)
+        // Crossfade only when the action changes; the actual pose remains the collision pose.
+        if blendFrom.count==nodes.count && blendElapsed<0.12 {
+            blendElapsed=min(0.12,blendElapsed+max(0,dt))
+            let t=smooth(blendElapsed/0.12)
+            pelvis.position.y=mix(blendHeight,pelvis.position.y,t)
+            for i in nodes.indices {
+                nodes[i].simdOrientation=simd_slerp(blendFrom[i],nodes[i].simdOrientation,t)
+            }
+        }
     }
     func hurtSpheres()->[(SIMD3<Float>,Float)] {
         var a:[(SIMD3<Float>,Float)]=[]
