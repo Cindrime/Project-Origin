@@ -37,6 +37,11 @@ final class ArenaController: UIViewController {
     let arenaAudio=ArenaAudio()
     var soundButton:UIButton?
     var footDistance:Float=0, enemyFootDistance:Float=0
+    var arenaMode:ArenaMode = .duel
+    var menuOpen=false
+    var showHitboxes=false
+    let trainingDebug=TrainingDebug()
+    let trainingReadout=UILabel()
     var duelStats=DuelStats()
     var resultOverlay:UIView?
     let recordKey="origin.ashenThreshold.bestScore.v1"
@@ -119,6 +124,7 @@ final class ArenaController: UIViewController {
         view.addSubview(targetMarker)
         targetMarker.bounds=CGRect(x:0,y:0,width:32,height:32)
         configureCombatEffects()
+        scene.rootNode.addChildNode(trainingDebug.root)
         arenaAudio.prepare()
         refreshSoundButton()
         display=CADisplayLink(target:self,selector:#selector(tick(_:)));display?.add(to:.main,forMode:.common)
@@ -323,7 +329,21 @@ final class ArenaController: UIViewController {
         let stick=Joystick();stick.translatesAutoresizingMaskIntoConstraints=false;view.addSubview(stick)
         stick.changed={[weak self] p in self?.joystick=p}
         let attack=CombatButton(kind:0), dodge=CombatButton(kind:1), block=CombatButton(kind:2)
-        let reset=button("↻",#selector(resetPressed))
+        let reset=button("",#selector(openArenaMenu))
+        reset.setImage(UIImage(systemName:"line.3.horizontal",withConfiguration:UIImage.SymbolConfiguration(pointSize:20,weight:.semibold)),for:.normal)
+        reset.tintColor=gold;reset.accessibilityLabel="Menu arena"
+        trainingReadout.translatesAutoresizingMaskIntoConstraints=false
+        trainingReadout.font = .monospacedDigitSystemFont(ofSize:11,weight:.medium)
+        trainingReadout.textColor=UIColor(red:0.72,green:0.88,blue:1,alpha:1)
+        trainingReadout.textAlignment = .center
+        trainingReadout.numberOfLines=2
+        trainingReadout.isUserInteractionEnabled=false;trainingReadout.isHidden=true
+        view.addSubview(trainingReadout)
+        NSLayoutConstraint.activate([
+            trainingReadout.centerXAnchor.constraint(equalTo:view.safeAreaLayoutGuide.centerXAnchor),
+            trainingReadout.bottomAnchor.constraint(equalTo:view.safeAreaLayoutGuide.bottomAnchor,constant:-10),
+            trainingReadout.widthAnchor.constraint(lessThanOrEqualTo:view.safeAreaLayoutGuide.widthAnchor,multiplier:0.38)
+        ])
         let lock=button("",#selector(toggleTarget))
         lock.setImage(UIImage(systemName:"scope",withConfiguration:UIImage.SymbolConfiguration(pointSize:23,weight:.medium)),for:.normal)
         lock.tintColor=UIColor(white:0.88,alpha:1)
@@ -363,6 +383,34 @@ final class ArenaController: UIViewController {
         b.layer.cornerRadius=22;b.layer.borderWidth=1;b.layer.borderColor=gold.cgColor;b.translatesAutoresizingMaskIntoConstraints=false
         if let action=action { b.addTarget(self,action:action,for:.touchUpInside) };view.addSubview(b);return b
     }
+    @objc func openArenaMenu() {
+        guard !menuOpen && resultOverlay==nil else{return}
+        menuOpen=true;joystick = .zero;guardHeld=false;guardAge=99
+        arenaAudio.stopEffects()
+        let menu=UIAlertController(title:"Soglia delle Ceneri",message:"Scegli una modalità. Le prove non contribuiscono al record del duello.",preferredStyle:.alert)
+        func add(_ title:String,_ action:@escaping ()->Void) {
+            menu.addAction(UIAlertAction(title:title,style:.default){[weak self] _ in
+                self?.menuOpen=false;action()
+            })
+        }
+        add("Duello") {[weak self] in self?.selectMode(.duel)}
+        add("Addestramento · bersaglio") {[weak self] in self?.selectMode(.dummy)}
+        add("Addestramento · difesa") {[weak self] in self?.selectMode(.defense)}
+        if arenaMode != .duel {
+            add(showHitboxes ? "Nascondi hitbox":"Mostra hitbox") {[weak self] in
+                guard let self=self else{return}
+                self.showHitboxes.toggle();self.trainingDebug.root.isHidden = !self.showHitboxes
+            }
+        }
+        add("Ricomincia") {[weak self] in self?.resetPressed()}
+        menu.addAction(UIAlertAction(title:"Riprendi",style:.cancel){[weak self] _ in self?.menuOpen=false})
+        present(menu,animated:true)
+    }
+    func selectMode(_ mode:ArenaMode) {
+        arenaMode=mode;showHitboxes=false
+        resetPressed()
+        notice(mode == .duel ? "DUELLO":(mode == .dummy ? "PROVA DELLA LAMA":"PROVA DELLA DIFESA"),color:gold)
+    }
     @objc func toggleSound() {
         arenaAudio.muted.toggle()
         refreshSoundButton()
@@ -398,7 +446,7 @@ final class ArenaController: UIViewController {
         g.setTranslation(.zero,in:game)
     }
     @objc func attackPressed(){
-        guard !ended && dodgeTime<=0 && !guardHeld else{return}
+        guard !ended && !menuOpen && dodgeTime<=0 && !guardHeld else{return}
         if attackTime>0 { if attackTime<attackDuration*0.52 {attackBuffered=true};return }
         if comboGrace<=0 {combo=0}
         guard stamina>=attackCost else{return}
@@ -412,7 +460,7 @@ final class ArenaController: UIViewController {
         feedback.impactOccurred()
     }
     @objc func dodgePressed(){
-        guard !ended && stamina>=22 && dodgeTime<=0 else{return}
+        guard !ended && !menuOpen && stamina>=22 && dodgeTime<=0 else{return}
         attackTime=0;attackBuffered=false;guardHeld=false;playerBlade=nil;combo=0;comboGrace=0;playerMove = .slash
         let jx=Float(joystick.x),jy=Float(joystick.y),m=hypot(jx,jy)
         dodgeBackward=m<=0.10
@@ -425,7 +473,7 @@ final class ArenaController: UIViewController {
         invulnerable=0;stamina-=22;staminaDelay=0.72;duelStats.dodges+=1;feedback.impactOccurred();arenaAudio.play(.dash,volume:0.65)
     }
     @objc func guardOn(){
-        if !ended && !guardHeld && stamina>=8 && dodgeTime<=0 && attackTime<=0 {
+        if !ended && !menuOpen && !guardHeld && stamina>=8 && dodgeTime<=0 && attackTime<=0 {
             guardHeld=true;guardAge=0;feedback.impactOccurred()
         }
     }
@@ -434,7 +482,9 @@ final class ArenaController: UIViewController {
         resultOverlay?.removeFromSuperview();resultOverlay=nil
         duelStats=DuelStats();joystick = .zero;phase=0;footDistance=0;enemyFootDistance=0
         arenaAudio.stopEffects()
-        hp=100;foeHP=100;stamina=100;ended=false;attackTime=0;dodgeTime=0;enemyAttack=1.5;invulnerable=0;player.position=v(0,0,3);enemy.position=v(0,0,-3);player.opacity=1;enemy.opacity=1;player.eulerAngles=v(0,0,0);enemy.eulerAngles=v(0,.pi,0);heading=0;vx=0;vz=0;stride=0;guardHeld=false;attackBuffered=false;combo=0;comboGrace=0;playerMove = .slash;dodgeElapsed=0;playerRig.resetBlend();enemyRig.resetBlend();enemyPhase=0;enemyGait=0;playerReaction=0;enemyReaction=0;enemySwinging=false;enemyHitDone=false;enemyHeading = .pi;playerBlade=nil;enemyBlade=nil;player.removeAllActions();enemy.removeAllActions();hint.text="SOGLIA DELLE CENERI";enemyStagger=0;enemyMove = .slash;enemyTurn=0;enemyRecover=0;enemyRecoverTotal=0;enemyOrbitSide=1;targetLocked=false;cameraYaw=0;cameraPitch=0;playerGaitDirection=SIMD2<Float>(0,1);enemyGaitDirection=SIMD2<Float>(0,1);refreshLockButton();enemyStatus.text="SENTINELLA  •  OSSERVA";guardAge=99;staminaDelay=0;impactPause=0;cameraKick=0;combatNoticeTime=0;combatNotice.alpha=0;enemyWarning.isHidden=true;playerTrail.reset();enemyTrail.reset();for spark in sparks {spark.node.removeFromParentNode()};sparks.removeAll()}
+        trainingDebug.root.isHidden=true
+        trainingReadout.isHidden = arenaMode == .duel
+        hp=100;foeHP=100;stamina=100;ended=false;attackTime=0;dodgeTime=0;enemyAttack=1.5;invulnerable=0;player.position=v(0,0,3);enemy.position=v(0,0,-3);player.opacity=1;enemy.opacity=1;player.eulerAngles=v(0,0,0);enemy.eulerAngles=v(0,.pi,0);heading=0;vx=0;vz=0;stride=0;guardHeld=false;attackBuffered=false;combo=0;comboGrace=0;playerMove = .slash;dodgeElapsed=0;playerRig.resetBlend();enemyRig.resetBlend();enemyPhase=0;enemyGait=0;playerReaction=0;enemyReaction=0;enemySwinging=false;enemyHitDone=false;enemyHeading = .pi;playerBlade=nil;enemyBlade=nil;player.removeAllActions();enemy.removeAllActions();hint.text=arenaMode == .duel ? "SOGLIA DELLE CENERI":"ADDESTRAMENTO";enemyStagger=0;enemyMove = .slash;enemyTurn=0;enemyRecover=0;enemyRecoverTotal=0;enemyOrbitSide=1;targetLocked=false;cameraYaw=0;cameraPitch=0;playerGaitDirection=SIMD2<Float>(0,1);enemyGaitDirection=SIMD2<Float>(0,1);refreshLockButton();enemyStatus.text="SENTINELLA  •  OSSERVA";guardAge=99;staminaDelay=0;impactPause=0;cameraKick=0;combatNoticeTime=0;combatNotice.alpha=0;enemyWarning.isHidden=true;playerTrail.reset();enemyTrail.reset();for spark in sparks {spark.node.removeFromParentNode()};sparks.removeAll()}
     func distance()->Float { hypot(player.position.x-enemy.position.x,player.position.z-enemy.position.z) }
     func clamp(_ n:SCNNode){let r=hypot(n.position.x,n.position.z);if r>10.9{n.position.x *= 10.9/r;n.position.z *= 10.9/r}}
     func moveBody(_ node:SCNNode, dx:Float, dz:Float, other:SCNNode) {
@@ -564,9 +614,9 @@ final class ArenaController: UIViewController {
     @objc func tick(_ link:CADisplayLink) {
         let realDT=Float(previous==0 ? 1.0/60 : min(0.05,max(0,link.timestamp-previous)));previous=link.timestamp
         effectTick(realDT)
-        if !ended {duelStats.elapsed+=realDT}
+        if !ended && !menuOpen {duelStats.elapsed+=realDT}
         let frozen=min(realDT,impactPause);impactPause=max(0,impactPause-realDT)
-        let dt=realDT-frozen
+        let dt=menuOpen ? 0:realDT-frozen
         if !ended && dt>0.00001 {
             guardAge=min(99,guardAge+dt)
             staminaDelay=max(0,staminaDelay-dt)
@@ -628,7 +678,10 @@ final class ArenaController: UIViewController {
             let ex=player.position.x-enemy.position.x,ez=player.position.z-enemy.position.z
             let dist=max(0.01,hypot(ex,ez))
             let oldEX=enemy.position.x,oldEZ=enemy.position.z
-            if !enemySwinging && enemyStagger<=0 {
+            if arenaMode == .dummy {
+                enemySwinging=false;enemyBlade=nil;enemyWarning.isHidden=true
+                enemyStatus.text="BERSAGLIO  •  IMMOBILE";enemyStatus.textColor=gold
+            } else if !enemySwinging && enemyStagger<=0 {
                 let target=atan2(-ex,-ez),turn=target-enemy.eulerAngles.y
                 enemy.eulerAngles.y += atan2(sin(turn),cos(turn))*(1-exp(-dt*12))
                 enemyHeading=enemy.eulerAngles.y
@@ -711,13 +764,13 @@ final class ArenaController: UIViewController {
                     hitDone=true
                     duelStats.hits+=1;duelStats.damageDealt+=min(foeHP,damage)
                     if playerMove == .thrust {duelStats.finishers+=1}
-                    foeHP=max(0,foeHP-damage);enemyReaction=1;feedback.impactOccurred()
+                    foeHP=max(arenaMode == .duel ? 0:1,foeHP-damage);enemyReaction=1;feedback.impactOccurred()
                     impact(at:point,color:gold,strong:playerMove == .thrust)
                     playEnemySound(.hit,volume:playerMove == .thrust ? 1:0.80)
                     notice((playerMove == .thrust ? "FINALE COMBO":"COLPO")+"  ·  \(Int(damage))",color:gold)
                     let ax=enemy.position.x-player.position.x,az=enemy.position.z-player.position.z
                     let d=max(0.01,hypot(ax,az))
-                    moveBody(enemy,dx:ax/d*0.20,dz:az/d*0.20,other:player)
+                    if arenaMode != .dummy {moveBody(enemy,dx:ax/d*0.20,dz:az/d*0.20,other:player)}
                 }
                 playerBlade=blade
                 if attackTime<=0 {
@@ -774,7 +827,11 @@ final class ArenaController: UIViewController {
                 enemyBlade=enemySwinging ? blade:nil
                 if enemySwinging && enemyAttack<=0 {recoverEnemy()}
             }
-            if hp<=0 || foeHP<=0 {
+            if arenaMode != .duel {
+                // Both fighters survive practice; stamina still follows the normal rules.
+                hp=100;foeHP=100
+            }
+            if arenaMode == .duel && (hp<=0 || foeHP<=0) {
                 ended=true;targetMarker.isHidden=true;enemyStatus.text="";enemyWarning.isHidden=true;playerTrail.reset();enemyTrail.reset();hint.text=foeHP<=0 ? "VITTORIA — ↻ per riprovare":"SCONFITTA — ↻ per riprovare"
                 let dead=foeHP<=0 ? enemy:player
                 dead.runAction(.rotateTo(x:CGFloat.pi/2,y:CGFloat(dead.eulerAngles.y),z:0,duration:0.45))
@@ -782,6 +839,14 @@ final class ArenaController: UIViewController {
                 showDuelResult(victory:foeHP<=0 && hp>0)
             }
         }
+        if arenaMode != .duel {
+            let percent=Int((duelStats.accuracy*100).rounded())
+            trainingReadout.text="COLPI \(duelStats.hits)/\(duelStats.swings) · \(percent)%\nPARATE \(duelStats.perfectParries) · SCHIVATE \(duelStats.perfectDodges)"
+            if showHitboxes {
+                trainingDebug.refresh(player:playerRig.hurtSpheres(),enemy:enemyRig.hurtSpheres(),playerBlade:bladePose(sword),enemyBlade:bladePose(foeSword))
+            }
+            trainingDebug.root.isHidden = !showHitboxes
+        } else {trainingDebug.root.isHidden=true}
         let locked=targetLocked && !ended
         if locked {
             let aim=atan2(player.position.x-enemy.position.x,player.position.z-enemy.position.z)
@@ -809,7 +874,7 @@ final class ArenaController: UIViewController {
         enemyVitals.refresh(health:foeHP,stamina:0,dt:realDT)
     }
     func showDuelResult(victory:Bool) {
-        guard resultOverlay==nil else{return}
+        guard arenaMode == .duel && resultOverlay==nil else{return}
         let score=duelStats.score(victory:victory,health:hp)
         let previousBest=max(0,UserDefaults.standard.integer(forKey:recordKey))
         let newRecord=victory && score>previousBest
@@ -1577,5 +1642,60 @@ final class ArenaAudio {
             word(UInt32(UInt16(bitPattern:pcm)),2)
         }
         return bytes
+    }
+}
+
+
+enum ArenaMode { case duel, dummy, defense }
+
+// Optional visualization of the actual volumes used by the collision solver.
+// Debug geometry is visual only, reused every frame, and unavailable in scored duels.
+final class TrainingDebug {
+    let root=SCNNode()
+    private var playerNodes:[SCNNode]=[],enemyNodes:[SCNNode]=[]
+    private let bladeNodes=[SCNNode(),SCNNode()]
+    init(){
+        root.isHidden=true
+        for (i,node) in bladeNodes.enumerated(){
+            let g=SCNCylinder(radius:0.035,height:1)
+            g.materials=[makeMaterial(i==0 ? .yellow:.red)]
+            node.geometry=g;root.addChildNode(node)
+        }
+    }
+    private func makeMaterial(_ color:UIColor)->SCNMaterial{
+        let m=SCNMaterial()
+        m.lightingModel = .constant;m.diffuse.contents=color
+        m.transparency=0.52;m.isDoubleSided=true;m.writesToDepthBuffer=false
+        m.fillMode = .lines
+        return m
+    }
+    private func spheres(_ data:[(SIMD3<Float>,Float)],nodes:[SCNNode],color:UIColor)->[SCNNode]{
+        var output=nodes
+        while output.count<data.count {
+            let g=SCNSphere(radius:1);g.segmentCount=10;g.materials=[makeMaterial(color)]
+            let n=SCNNode(geometry:g);n.renderingOrder=7;root.addChildNode(n);output.append(n)
+        }
+        for i in output.indices {
+            let n=output[i];n.isHidden=i>=data.count
+            if i<data.count {
+                n.simdPosition=data[i].0
+                let r=data[i].1;n.simdScale=SIMD3<Float>(r,r,r)
+            }
+        }
+        return output
+    }
+    private func blade(_ node:SCNNode,_ segment:(SIMD3<Float>,SIMD3<Float>)){
+        let d=segment.1-segment.0,len=simd_length(d)
+        node.isHidden=len<0.0001
+        if len>=0.0001 {
+            node.simdPosition=(segment.0+segment.1)*0.5
+            node.simdScale=SIMD3<Float>(1,len,1)
+            node.simdOrientation=simd_quatf(from:SIMD3<Float>(0,1,0),to:d/len)
+        }
+    }
+    func refresh(player:[(SIMD3<Float>,Float)],enemy:[(SIMD3<Float>,Float)],playerBlade:(SIMD3<Float>,SIMD3<Float>),enemyBlade:(SIMD3<Float>,SIMD3<Float>)){
+        playerNodes=spheres(player,nodes:playerNodes,color:.cyan)
+        enemyNodes=spheres(enemy,nodes:enemyNodes,color:.magenta)
+        blade(bladeNodes[0],playerBlade);blade(bladeNodes[1],enemyBlade)
     }
 }
