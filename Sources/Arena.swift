@@ -60,6 +60,7 @@ final class ArenaController: UIViewController {
     var duelStats=DuelStats()
     var resultOverlay:UIView?
     let recordKey="origin.ashenThreshold.bestScore.v1"
+    var journey=WayfarerJournal.load()
     var ambientClock:Float=0
     var ambientEmbers:[SCNNode]=[]
     var brazierFlames:[SCNNode]=[]
@@ -458,6 +459,9 @@ final class ArenaController: UIViewController {
             })
         }
         add("Duello") {[weak self] in self?.selectMode(.duel)}
+        add("Diario del Viandante") {[weak self] in
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.35){[weak self] in self?.openJournal()}
+        }
         add("Addestramento · bersaglio") {[weak self] in self?.selectMode(.dummy)}
         add("Addestramento · difesa") {[weak self] in self?.selectMode(.defense)}
         if arenaMode != .duel {
@@ -477,6 +481,22 @@ final class ArenaController: UIViewController {
         add("Ricomincia") {[weak self] in self?.resetPressed()}
         menu.addAction(UIAlertAction(title:"Riprendi",style:.cancel){[weak self] _ in self?.menuOpen=false})
         present(menu,animated:true)
+    }
+    func openJournal() {
+        guard !menuOpen && resultOverlay==nil && presentedViewController==nil else{return}
+        menuOpen=true;joystick = .zero;guardHeld=false;guardRequested=false;pendingDodge=0;frameAccumulator=0
+        let j=journey
+        let lines=[
+            j.title+"  •  Livello "+String(j.level),
+            "Esperienza: "+String(j.xpInLevel)+"/"+String(j.nextLevelXP),
+            "Duelli: "+String(j.duels)+"  |  Vittorie: "+String(j.wins),
+            "Parate perfette: "+String(j.parries)+"  |  Riposte: "+String(j.ripostes),
+            "Sigilli: "+String(j.seals.count)+"/"+String(WayfarerJournal.allSeals.count),
+            j.seals.isEmpty ? "Nessun sigillo conquistato":j.seals.map{WayfarerJournal.sealName($0)}.joined(separator:" · ")
+        ]
+        let alert=UIAlertController(title:"Diario del Viandante",message:lines.joined(separator:"\n\n"),preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"Chiudi",style:.cancel){[weak self] _ in self?.menuOpen=false})
+        present(alert,animated:true)
     }
     func selectMode(_ mode:ArenaMode) {
         arenaMode=mode;showHitboxes=false
@@ -1061,6 +1081,8 @@ final class ArenaController: UIViewController {
         let previousBest=max(0,UserDefaults.standard.integer(forKey:recordKey))
         let newRecord=victory && score>previousBest
         if newRecord {UserDefaults.standard.set(score,forKey:recordKey)}
+        let reward=journey.record(stats:duelStats,victory:victory,health:hp,score:score)
+        journey.save()
         let overlay=UIView()
         overlay.backgroundColor=UIColor.black.withAlphaComponent(0.58)
         overlay.translatesAutoresizingMaskIntoConstraints=false
@@ -1072,7 +1094,7 @@ final class ArenaController: UIViewController {
         card.layer.borderColor=gold.withAlphaComponent(0.7).cgColor
         overlay.addSubview(card)
         let stack=UIStackView()
-        stack.axis = .vertical;stack.spacing=7;stack.alignment = .fill
+        stack.axis = .vertical;stack.spacing=5;stack.alignment = .fill
         stack.translatesAutoresizingMaskIntoConstraints=false;card.addSubview(stack)
         func line(_ value:String,_ size:CGFloat,_ color:UIColor,_ bold:Bool=false)->UILabel {
             let l=UILabel();l.text=value;l.textColor=color;l.textAlignment = .center
@@ -1091,6 +1113,8 @@ final class ArenaController: UIViewController {
         stack.addArrangedSubview(line("Equilibrio spezzato: "+String(duelStats.poiseBreaks),12,gold))
         stack.addArrangedSubview(line("Parate perfette "+String(duelStats.perfectParries)+"   |   Schivate perfette "+String(duelStats.perfectDodges),12,UIColor(red:0.65,green:0.85,blue:1,alpha:1)))
         stack.addArrangedSubview(line("Danni subiti "+String(Int(duelStats.damageTaken.rounded()))+"   |   Vita "+String(Int(hp.rounded())),12,.white))
+        let rewardText="+\(reward.xp) XP  ·  Liv. \(journey.level)"+(reward.newSeals.isEmpty ? "":"  ·  +\(reward.newSeals.count) sigilli")
+        stack.addArrangedSubview(line(rewardText,11,gold,true))
         stack.addArrangedSubview(line(newRecord ? "NUOVO RECORD LOCALE":"Record vittoria: "+String(max(previousBest,victory ? score:0)),11,gold,true))
         let retry=UIButton(type:.system)
         retry.setTitle("AFFRONTA DI NUOVO",for:.normal)
@@ -2034,5 +2058,75 @@ enum ForgedBlade {
             }
         }
         return SCNGeometry(sources:[SCNGeometrySource(vertices:v),SCNGeometrySource(normals:n)],elements:[SCNGeometryElement(indices:idx,primitiveType:.triangles)])
+    }
+}
+
+
+// A strictly local mastery journal. Progress is cosmetic; no combat-stat upgrades.
+struct WayfarerJournal:Codable {
+    private static let key="origin.wayfarer.journal.v1"
+    static let allSeals=["first","untouched","precision","parry","riposte","poise","master","ten"]
+    var xp=0,duels=0,wins=0,parries=0,ripostes=0
+    var seals:[String]=[]
+    static func threshold(_ level:Int)->Int {100+max(0,level-1)*50}
+    var level:Int {
+        var n=1,left=max(0,xp)
+        while n<100 && left>=Self.threshold(n) {left-=Self.threshold(n);n+=1}
+        return n
+    }
+    var xpInLevel:Int {
+        var spent=0
+        if level>1 {for n in 1..<level {spent+=Self.threshold(n)}}
+        return max(0,min(nextLevelXP,xp-spent))
+    }
+    var nextLevelXP:Int {Self.threshold(level)}
+    var title:String {
+        if seals.contains("master") {return "Custode delle Ceneri"}
+        if wins>=10 {return "Lama della Soglia"}
+        if wins>=3 {return "Iniziato della Soglia"}
+        return "Viandante"
+    }
+    static func sealName(_ id:String)->String {
+        switch id {
+        case "first":return "Prima scintilla"
+        case "untouched":return "Intoccabile"
+        case "precision":return "Lama precisa"
+        case "parry":return "Ferro e tempismo"
+        case "riposte":return "Risposta delle ceneri"
+        case "poise":return "Spezzaequilibrio"
+        case "master":return "Custode"
+        case "ten":return "Perseveranza"
+        default:return id
+        }
+    }
+    static func load()->Self {
+        guard let data=UserDefaults.standard.data(forKey:key),
+              let saved=try? JSONDecoder().decode(Self.self,from:data) else{return Self()}
+        return saved
+    }
+    func save(){
+        if let data=try? JSONEncoder().encode(self){UserDefaults.standard.set(data,forKey:Self.key)}
+    }
+    mutating func record(stats:DuelStats,victory:Bool,health:Float,score:Int)->(xp:Int,newSeals:[String]){
+        duels+=1
+        if victory {wins+=1}
+        parries+=stats.perfectParries;ripostes+=stats.ripostes
+        var earned:[String]=[]
+        func qualified(_ id:String,_ condition:Bool) {
+            if condition && !seals.contains(id) && !earned.contains(id){earned.append(id)}
+        }
+        qualified("first",victory)
+        qualified("untouched",victory && stats.damageTaken<0.01)
+        qualified("precision",victory && stats.swings>=3 && stats.accuracy>=0.95)
+        qualified("parry",parries>=10)
+        qualified("riposte",ripostes>=5)
+        qualified("poise",victory && stats.poiseBreaks>0)
+        qualified("master",victory && stats.rank(victory:true,health:health)=="RANGO S")
+        qualified("ten",wins>=10)
+        seals.append(contentsOf:earned)
+        let base=victory ? 65:15
+        let reward=base+min(50,max(0,score)/25)+earned.count*30
+        xp=min(1_000_000,max(0,xp)+reward)
+        return (reward,earned)
     }
 }
