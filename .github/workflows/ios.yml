@@ -1,5 +1,5 @@
 name: Build unsigned iOS arena
-run-name: Arena - articulated fighters and IK locomotion
+run-name: Arena - iteration 19 - Prove della Soglia
 on:
   workflow_dispatch:
   push:
