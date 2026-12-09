@@ -1,4 +1,5 @@
 name: Build unsigned iOS arena
+run-name: Arena - articulated fighters and IK locomotion
 on:
   workflow_dispatch:
   push:
