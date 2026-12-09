@@ -33,6 +33,9 @@ final class ArenaController: UIViewController {
     let playerTrail=BladeRibbon(tint:UIColor(red:1,green:0.80,blue:0.43,alpha:1))
     let enemyTrail=BladeRibbon(tint:UIColor(red:1,green:0.35,blue:0.28,alpha:1))
     var sparks:[ArenaSpark]=[]
+    var ambientClock:Float=0
+    var ambientEmbers:[SCNNode]=[]
+    var brazierFlames:[SCNNode]=[]
     var playerMove:EnemyTechnique = .slash
     var comboGrace:Float=0
     var attackDuration:Float {playerMove.duration}
@@ -91,10 +94,10 @@ final class ArenaController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .black
         game.frame=view.bounds;game.autoresizingMask=[.flexibleWidth,.flexibleHeight];view.addSubview(game)
-        game.scene=scene;game.backgroundColor=UIColor(red:0.025,green:0.035,blue:0.09,alpha:1)
+        game.scene=scene;game.backgroundColor=UIColor(red:0.035,green:0.041,blue:0.075,alpha:1)
         game.antialiasingMode = .multisampling4X;game.preferredFramesPerSecond=60
         game.rendersContinuously=true
-        scene.fogStartDistance=26;scene.fogEndDistance=65;scene.fogColor=game.backgroundColor
+        scene.fogStartDistance=25;scene.fogEndDistance=67;scene.fogColor=game.backgroundColor
         buildWorld()
         playerRig=FighterRig(owner:player,weapon:sword,color:UIColor(red:0.12,green:0.23,blue:0.36,alpha:1))
         enemyRig=FighterRig(owner:enemy,weapon:foeSword,color:UIColor(red:0.37,green:0.10,blue:0.13,alpha:1))
@@ -112,34 +115,169 @@ final class ArenaController: UIViewController {
         display=CADisplayLink(target:self,selector:#selector(tick(_:)));display?.add(to:.main,forMode:.common)
     }
     func buildWorld() {
+        // The Ashen Threshold: a ruined circular sanctuary, built entirely in code.
         let root=scene.rootNode
-        _=light(.ambient,v(0,0,0),UIColor(red:0.55,green:0.62,blue:0.85,alpha:1),380)
-        let moon=light(.directional,v(-8,15,4),UIColor(red:0.65,green:0.78,blue:1,alpha:1),1400)
-        moon.eulerAngles=v(-0.9,-0.5,0);moon.light?.castsShadow=true;moon.light?.shadowRadius=4
-        _=light(.omni,v(0,6,-5),UIColor(red:1,green:0.65,blue:0.35,alpha:1),900)
-        _=part(SCNCylinder(radius:12,height:0.7),root,v(0,-0.35,0),UIColor(red:0.24,green:0.27,blue:0.34,alpha:1))
-        for r in [3.0,6.0,9.0,11.5] {
-            _=part(SCNTorus(ringRadius:r,pipeRadius:0.025),root,v(0,0.015,0),gold,0.7)
-        }
-        for i in 0..<24 {
-            let a=Float(i)*2 * .pi / 24
-            let x=cos(a), z=sin(a)
-            let slab=part(SCNBox(width:0.05,height:0.025,length:11.5,chamferRadius:0),root,v(x*5.8,0.01,z*5.8),UIColor(white:0.38,alpha:1))
-            slab.eulerAngles.y = .pi/2-a
-            let col=SCNNode();col.position=v(x*12,0,z*12);root.addChildNode(col)
-            _=part(SCNCylinder(radius:0.48,height:4.7),col,v(0,2.35,0),UIColor(white:0.52,alpha:1))
-            for y:Float in [0.2,0.55,4.55,4.9] { _=part(SCNCylinder(radius:0.68,height:0.24),col,v(0,y,0),steel,0.4) }
-            if i%3==0 {
-                _=part(SCNCylinder(radius:0.26,height:0.85),root,v(x*10.4,0.43,z*10.4),gold,0.65)
-                _=part(SCNSphere(radius:0.23),root,v(x*10.4,1.05,z*10.4),UIColor(red:1,green:0.55,blue:0.18,alpha:1),0,true)
+        let basalt=UIColor(red:0.12,green:0.14,blue:0.18,alpha:1)
+        let stone=UIColor(red:0.29,green:0.31,blue:0.36,alpha:1)
+        let darkStone=UIColor(red:0.17,green:0.19,blue:0.24,alpha:1)
+        let bronze=UIColor(red:0.59,green:0.43,blue:0.23,alpha:1)
+        let ember=UIColor(red:1,green:0.42,blue:0.12,alpha:1)
+        _=light(.ambient,v(0,0,0),UIColor(red:0.62,green:0.68,blue:0.88,alpha:1),420)
+        let moon=light(.directional,v(-8,15,4),UIColor(red:0.66,green:0.77,blue:1,alpha:1),1350)
+        moon.eulerAngles=v(-0.88,-0.55,0);moon.light?.castsShadow=true;moon.light?.shadowRadius=4
+        moon.light?.shadowMapSize=CGSize(width:1024,height:1024)
+        _=light(.omni,v(0,5,-5),UIColor(red:1,green:0.58,blue:0.28,alpha:1),760)
+        _=light(.omni,v(-5,4,6),UIColor(red:0.48,green:0.66,blue:1,alpha:1),470)
+        _=part(SCNCylinder(radius:12.45,height:0.70),root,v(0,-0.35,0),basalt)
+        _=part(SCNCylinder(radius:12.62,height:0.23),root,v(0,-0.78,0),darkStone)
+        _=part(SCNCylinder(radius:12.26,height:0.20),root,v(0,-1.00,0),bronze,0.5)
+        _=part(SCNCylinder(radius:11.90,height:1.55),root,v(0,-1.85,0),basalt)
+        let shades:[UIColor]=[
+            UIColor(red:0.25,green:0.28,blue:0.33,alpha:1),
+            UIColor(red:0.29,green:0.31,blue:0.36,alpha:1),
+            UIColor(red:0.22,green:0.25,blue:0.30,alpha:1),
+            UIColor(red:0.32,green:0.33,blue:0.36,alpha:1)
+        ]
+        let meshes=(0..<4).map{_ in ArenaFloorMesh()}
+        let bands:[(Float,Float,Int)]=[(1.10,3.55,16),(3.62,6.05,24),(6.12,8.48,32),(8.55,10.96,40),(11.03,12.12,48)]
+        for (ring,band) in bands.enumerated() {
+            let (inner,outer,count)=band
+            for i in 0..<count {
+                let step=2 * Float.pi/Float(count)
+                let offset=ring%2==0 ? Float(0):step/2
+                let a=Float(i)*step+offset
+                let gap:Float=0.018/max(1,inner)
+                let shade=(i*17+ring*7+(i/3)*11)%4
+                meshes[shade].arc(inner:inner,outer:outer,from:a+gap,to:a+step-gap,y:0.006,segments:5)
             }
         }
-        for i in 0..<140 {
-            let a=Float(i)*2.39996;let r:Float=38
-            let y=Float(5+(i*17)%30)
-            _=part(SCNSphere(radius:CGFloat(0.035+Double(i%3)*0.018)),root,v(cos(a)*r,y,sin(a)*r),UIColor(white:0.85,alpha:1),0,true)
+        for i in meshes.indices {
+            if let g=meshes[i].geometry(material:material(shades[i])) {
+                root.addChildNode(SCNNode(geometry:g))
+            }
         }
-        _=part(SCNSphere(radius:3.3),root,v(-20,17,-34),UIColor(red:0.75,green:0.81,blue:1,alpha:1),0,true)
+        _=part(SCNCylinder(radius:1.04,height:0.025),root,v(0,-0.006,0),darkStone)
+        let inlays=ArenaFloorMesh()
+        for radius:Float in [1.04,3.585,6.085,8.515,10.995,12.18] {
+            inlays.arc(inner:radius-0.022,outer:radius+0.022,from:0,to:2 * .pi,y:0.018,segments:96)
+        }
+        // Eight compass points and the original seal of the sanctuary.
+        for i in 0..<8 {
+            let a=Float(i) * .pi / 4
+            let d=SIMD2<Float>(cos(a),sin(a)),n=SIMD2<Float>(-sin(a),cos(a))
+            inlays.line(d*1.10,d*2.15,width:0.037,y:0.020)
+            inlays.line(d*2.15,d*1.64+n*0.19,width:0.037,y:0.020)
+            inlays.line(d*2.15,d*1.64-n*0.19,width:0.037,y:0.020)
+            let p=d*9.70
+            inlays.line(p-d*0.40,p+n*0.20,width:0.038,y:0.020)
+            inlays.line(p+n*0.20,p+d*0.40,width:0.038,y:0.020)
+            inlays.line(p+d*0.40,p-n*0.20,width:0.038,y:0.020)
+            inlays.line(p-n*0.20,p-d*0.40,width:0.038,y:0.020)
+        }
+        if let g=inlays.geometry(material:material(bronze,metal:0.65)) {root.addChildNode(SCNNode(geometry:g))}
+        // A low boundary, with braziers outside the playable radius.
+        let rim=SCNTorus(ringRadius:12.30,pipeRadius:0.12)
+        _=part(rim,root,v(0,0.04,0),bronze,0.55)
+        for i in 0..<8 {
+            let a=Float(i)*2 * .pi/8
+            let x=cos(a)*11.88,z=sin(a)*11.88
+            let stand=SCNNode();stand.position=v(x,0,z);root.addChildNode(stand)
+            _=part(SCNCylinder(radius:0.34,height:0.16),stand,v(0,0.08,0),darkStone)
+            _=part(SCNCone(topRadius:0.16,bottomRadius:0.27,height:0.48),stand,v(0,0.39,0),stone)
+            _=part(SCNCone(topRadius:0.34,bottomRadius:0.14,height:0.18),stand,v(0,0.67,0),bronze,0.70)
+            let f=part(SCNSphere(radius:0.16),stand,v(0,0.83,0),ember,0,true)
+            f.scale=v(0.82,1.42,0.82);brazierFlames.append(f)
+            _=part(SCNSphere(radius:0.075),stand,v(0,0.83,0),UIColor(red:1,green:0.83,blue:0.35,alpha:1),0,true)
+        }
+        // Architectural ruins are placed beyond the maximum orbit of the camera.
+        let columns=12, radius:Float=21.6
+        let columnMaterial=material(stone)
+        let trimMaterial=material(darkStone,metal:0.08)
+        func masonry(_ geometry:SCNGeometry,_ parent:SCNNode,_ p:SCNVector3,_ m:SCNMaterial)->SCNNode {
+            geometry.materials=[m];let n=SCNNode(geometry:geometry);n.position=p;parent.addChildNode(n);return n
+        }
+        for i in 0..<columns {
+            let a=Float(i)*2 * .pi/Float(columns)
+            let col=SCNNode();col.position=v(cos(a)*radius,-0.7,sin(a)*radius);root.addChildNode(col)
+            let broken=i==2 || i==8
+            let h:Float=broken ? 2.45:5.25
+            _=masonry(SCNBox(width:1.42,height:0.38,length:1.42,chamferRadius:0.10),col,v(0,0.19,0),trimMaterial)
+            _=masonry(SCNCylinder(radius:0.68,height:0.28),col,v(0,0.50,0),columnMaterial)
+            _=masonry(SCNCone(topRadius:0.40,bottomRadius:0.55,height:CGFloat(h)),col,v(0,0.64+h/2,0),columnMaterial)
+            for y:Float in [0.83,h+0.48] {
+                _=masonry(SCNCylinder(radius:0.61,height:0.20),col,v(0,y,0),trimMaterial)
+            }
+            if !broken {
+                _=masonry(SCNBox(width:1.24,height:0.34,length:1.24,chamferRadius:0.07),col,v(0,h+0.70,0),columnMaterial)
+            }
+            let platform=SCNCylinder(radius:1.43,height:0.8)
+            _=masonry(platform,col,v(0,-0.40,0),trimMaterial)
+        }
+        for i in 0..<columns {
+            let j=(i+1)%columns
+            if [2,8].contains(i) || [2,8].contains(j) {continue}
+            let a=Float(i)*2 * .pi/Float(columns),b=Float(j)*2 * .pi/Float(columns)
+            let p=SIMD2<Float>(cos(a)*radius,sin(a)*radius)
+            let q=SIMD2<Float>(cos(b)*radius,sin(b)*radius)
+            let chord=q-p,mid=(p+q)*0.5
+            let outer=CGFloat(simd_length(chord)/2+0.18),inner=outer-0.62
+            let shape=UIBezierPath()
+            for k in 0...24 {
+                let t=CGFloat(k) * .pi / 24
+                let pt=CGPoint(x:outer*cos(t),y:outer*sin(t))
+                if k==0 {shape.move(to:pt)} else {shape.addLine(to:pt)}
+            }
+            for k in (0...24).reversed() {
+                let t=CGFloat(k) * .pi / 24
+                shape.addLine(to:CGPoint(x:inner*cos(t),y:inner*sin(t)))
+            }
+            shape.close()
+            let arch=SCNShape(path:shape,extrusionDepth:0.85);arch.chamferRadius=0.05
+            let n=masonry(arch,root,v(mid.x,5.25,mid.y),columnMaterial)
+            n.eulerAngles.y=atan2(-chord.y,chord.x)
+        }
+        // Suspended rock fragments and a distant moon reinforce the arena's silhouette.
+        for i in 0..<9 {
+            let a=Float(i)*2.399963,rr:Float=28+Float(i%3)*3
+            let y:Float=2+Float((i*7)%9)
+            let n=part(SCNCone(topRadius:CGFloat(1.0+Float(i%4)*0.40),bottomRadius:0.08,height:CGFloat(3+Float(i%4))),root,v(cos(a)*rr,y,sin(a)*rr),darkStone)
+            n.eulerAngles=v(Float(i%3)*0.10,Float(i)*0.30,-0.16)
+        }
+        let skyStars=SCNNode()
+        let starGeometry=SCNSphere(radius:0.047);starGeometry.segmentCount=5
+        starGeometry.materials=[material(UIColor(red:0.74,green:0.83,blue:1,alpha:1),glow:true)]
+        for i in 0..<72 {
+            let a=Float(i)*2.399963,r:Float=43
+            let n=SCNNode(geometry:starGeometry)
+            n.position=v(cos(a)*r,Float(5+(i*17)%30),sin(a)*r)
+            let scale:Float=0.5+Float(i%3)*0.38;n.scale=v(scale,scale,scale);skyStars.addChildNode(n)
+        }
+        root.addChildNode(skyStars.flattenedClone())
+        _=part(SCNSphere(radius:3.9),root,v(-23,19,-37),UIColor(red:0.76,green:0.84,blue:1,alpha:1),0,true)
+        let mote=SCNSphere(radius:0.026);mote.segmentCount=6
+        let glow=SCNMaterial();glow.lightingModel = .constant;glow.diffuse.contents=ember
+        glow.blendMode = .add;glow.writesToDepthBuffer=false;mote.materials=[glow]
+        for _ in 0..<24 {
+            let n=SCNNode(geometry:mote);n.renderingOrder=3;root.addChildNode(n);ambientEmbers.append(n)
+        }
+        updateAtmosphere(0)
+    }
+    func updateAtmosphere(_ dt:Float) {
+        ambientClock=(ambientClock+max(0,dt)).truncatingRemainder(dividingBy:1200)
+        for (i,n) in ambientEmbers.enumerated() {
+            let seed=Float(i)*2.399963
+            let t=ambientClock*(0.075+Float(i%4)*0.021)+seed
+            let radius:Float=10.4+Float(i%5)*0.51
+            let height=0.4+((ambientClock*0.34+Float(i)*0.43).truncatingRemainder(dividingBy:3.8))
+            n.position=v(cos(t)*radius+sin(t*2)*0.24,height,sin(t)*radius)
+            n.opacity=CGFloat((0.42+0.28*sin(t*3+seed))*sin(min(1,height/4.2) * .pi))
+        }
+        for (i,n) in brazierFlames.enumerated() {
+            let t=ambientClock*7+Float(i)*1.61
+            n.scale=v(0.78+0.06*sin(t),1.35+0.20*sin(t*1.7),0.78+0.05*cos(t))
+            n.position.y=0.83+0.025*sin(t*1.3)
+            n.opacity=CGFloat(0.83+0.14*sin(t))
+        }
     }
     func makeHUD() {
         for panel in [playerVitals,enemyVitals] {
@@ -148,7 +286,7 @@ final class ArenaController: UIViewController {
         }
         playerVitals.accessibilityLabel="Vita e stamina del giocatore"
         enemyVitals.accessibilityLabel="Vita della Sentinella"
-        hint.text="ORIGIN  /  ARENA";hint.textColor=gold;hint.font = .systemFont(ofSize:17,weight:.bold);hint.textAlignment = .center
+        hint.text="SOGLIA DELLE CENERI";hint.textColor=gold;hint.font = .systemFont(ofSize:17,weight:.bold);hint.textAlignment = .center
         hint.translatesAutoresizingMaskIntoConstraints=false;view.addSubview(hint)
         combatNotice.translatesAutoresizingMaskIntoConstraints=false
         combatNotice.textAlignment = .center
@@ -262,7 +400,7 @@ final class ArenaController: UIViewController {
         }
     }
     @objc func guardOff(){guardHeld=false;guardAge=99}
-    @objc func resetPressed(){hp=100;foeHP=100;stamina=100;ended=false;attackTime=0;dodgeTime=0;enemyAttack=1.5;invulnerable=0;player.position=v(0,0,3);enemy.position=v(0,0,-3);player.opacity=1;enemy.opacity=1;player.eulerAngles=v(0,0,0);enemy.eulerAngles=v(0,.pi,0);heading=0;vx=0;vz=0;stride=0;guardHeld=false;attackBuffered=false;combo=0;comboGrace=0;playerMove = .slash;dodgeElapsed=0;playerRig.resetBlend();enemyRig.resetBlend();enemyPhase=0;enemyGait=0;playerReaction=0;enemyReaction=0;enemySwinging=false;enemyHitDone=false;enemyHeading = .pi;playerBlade=nil;enemyBlade=nil;player.removeAllActions();enemy.removeAllActions();hint.text="ORIGIN  /  ARENA";enemyStagger=0;enemyMove = .slash;enemyTurn=0;enemyRecover=0;enemyRecoverTotal=0;enemyOrbitSide=1;targetLocked=false;cameraYaw=0;cameraPitch=0;playerGaitDirection=SIMD2<Float>(0,1);enemyGaitDirection=SIMD2<Float>(0,1);refreshLockButton();enemyStatus.text="SENTINELLA  •  OSSERVA";guardAge=99;staminaDelay=0;impactPause=0;cameraKick=0;combatNoticeTime=0;combatNotice.alpha=0;enemyWarning.isHidden=true;playerTrail.reset();enemyTrail.reset();for spark in sparks {spark.node.removeFromParentNode()};sparks.removeAll()}
+    @objc func resetPressed(){hp=100;foeHP=100;stamina=100;ended=false;attackTime=0;dodgeTime=0;enemyAttack=1.5;invulnerable=0;player.position=v(0,0,3);enemy.position=v(0,0,-3);player.opacity=1;enemy.opacity=1;player.eulerAngles=v(0,0,0);enemy.eulerAngles=v(0,.pi,0);heading=0;vx=0;vz=0;stride=0;guardHeld=false;attackBuffered=false;combo=0;comboGrace=0;playerMove = .slash;dodgeElapsed=0;playerRig.resetBlend();enemyRig.resetBlend();enemyPhase=0;enemyGait=0;playerReaction=0;enemyReaction=0;enemySwinging=false;enemyHitDone=false;enemyHeading = .pi;playerBlade=nil;enemyBlade=nil;player.removeAllActions();enemy.removeAllActions();hint.text="SOGLIA DELLE CENERI";enemyStagger=0;enemyMove = .slash;enemyTurn=0;enemyRecover=0;enemyRecoverTotal=0;enemyOrbitSide=1;targetLocked=false;cameraYaw=0;cameraPitch=0;playerGaitDirection=SIMD2<Float>(0,1);enemyGaitDirection=SIMD2<Float>(0,1);refreshLockButton();enemyStatus.text="SENTINELLA  •  OSSERVA";guardAge=99;staminaDelay=0;impactPause=0;cameraKick=0;combatNoticeTime=0;combatNotice.alpha=0;enemyWarning.isHidden=true;playerTrail.reset();enemyTrail.reset();for spark in sparks {spark.node.removeFromParentNode()};sparks.removeAll()}
     func distance()->Float { hypot(player.position.x-enemy.position.x,player.position.z-enemy.position.z) }
     func clamp(_ n:SCNNode){let r=hypot(n.position.x,n.position.z);if r>10.9{n.position.x *= 10.9/r;n.position.z *= 10.9/r}}
     func moveBody(_ node:SCNNode, dx:Float, dz:Float, other:SCNNode) {
@@ -348,6 +486,7 @@ final class ArenaController: UIViewController {
         while sparks.count>48 {sparks.removeFirst().node.removeFromParentNode()}
     }
     func effectTick(_ dt:Float) {
+        updateAtmosphere(dt)
         combatNoticeTime=max(0,combatNoticeTime-dt)
         combatNotice.alpha=CGFloat(min(1,combatNoticeTime/0.24))
         cameraKick=max(0,cameraKick-dt*0.52)
@@ -1126,5 +1265,44 @@ final class TargetMarker:UIView {
         UIColor(red:1,green:0.83,blue:0.43,alpha:0.95).setStroke();p.lineWidth=1.8;p.stroke()
         UIColor.white.withAlphaComponent(0.9).setFill()
         UIBezierPath(ovalIn:CGRect(x:c.x-2,y:c.y-2,width:4,height:4)).fill()
+    }
+}
+
+
+// Static planar meshes, batched by material to avoid hundreds of separate floor nodes.
+final class ArenaFloorMesh {
+    private var vertices:[SCNVector3]=[]
+    private var normals:[SCNVector3]=[]
+    private var indices:[UInt16]=[]
+    private func quad(_ a:SIMD2<Float>,_ b:SIMD2<Float>,_ c:SIMD2<Float>,_ d:SIMD2<Float>,y:Float) {
+        guard vertices.count<=Int(UInt16.max)-4 else{return}
+        let k=UInt16(vertices.count)
+        for p in [a,b,c,d] {
+            vertices.append(SCNVector3(p.x,y,p.y));normals.append(SCNVector3(0,1,0))
+        }
+        indices.append(contentsOf:[k,k+1,k+2,k,k+2,k+3])
+    }
+    func arc(inner:Float,outer:Float,from:Float,to:Float,y:Float,segments:Int) {
+        guard inner>=0,outer>inner,to>from,segments>0 else{return}
+        for i in 0..<segments {
+            let a=from+(to-from)*Float(i)/Float(segments)
+            let b=from+(to-from)*Float(i+1)/Float(segments)
+            let p=SIMD2<Float>(cos(a),sin(a)),q=SIMD2<Float>(cos(b),sin(b))
+            quad(p*inner,q*inner,q*outer,p*outer,y:y)
+        }
+    }
+    func line(_ a:SIMD2<Float>,_ b:SIMD2<Float>,width:Float,y:Float) {
+        let d=b-a,l=simd_length(d)
+        guard l>0.00001,width>0 else{return}
+        let n=SIMD2<Float>(-d.y,d.x)*(width/(2*l))
+        quad(a-n,a+n,b+n,b-n,y:y)
+    }
+    func geometry(material:SCNMaterial)->SCNGeometry? {
+        guard !vertices.isEmpty else{return nil}
+        let positions=SCNGeometrySource(vertices:vertices)
+        let normalSource=SCNGeometrySource(normals:normals)
+        let triangles=SCNGeometryElement(indices:indices,primitiveType:.triangles)
+        let g=SCNGeometry(sources:[positions,normalSource],elements:[triangles]);g.materials=[material]
+        return g
     }
 }
