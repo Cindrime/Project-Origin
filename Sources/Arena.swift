@@ -39,6 +39,15 @@ final class ArenaController: UIViewController {
     var footDistance:Float=0, enemyFootDistance:Float=0
     var arenaMode:ArenaMode = .duel
     var menuOpen=false
+    var appSuspended=false
+    var pendingDodge:Float=0
+    var guardRequested=false
+    var frameAccumulator:Double=0
+    var measuredFPS:Double=60
+    var frameSampleTime:Double=0
+    var frameSampleCount=0
+    var lowPowerGraphics=false
+    var showDiagnostics=false
     var showHitboxes=false
     let trainingDebug=TrainingDebug()
     let trainingReadout=UILabel()
@@ -132,7 +141,13 @@ final class ArenaController: UIViewController {
         scene.rootNode.addChildNode(trainingDebug.root)
         arenaAudio.prepare()
         refreshSoundButton()
-        display=CADisplayLink(target:self,selector:#selector(tick(_:)));display?.add(to:.main,forMode:.common)
+        display=CADisplayLink(target:self,selector:#selector(tick(_:)))
+        display?.preferredFramesPerSecond=60
+        display?.add(to:.main,forMode:.common)
+        NotificationCenter.default.addObserver(self,selector:#selector(appWillSuspend),name:UIApplication.willResignActiveNotification,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(appDidResume),name:UIApplication.didBecomeActiveNotification,object:nil)
+        lowPowerGraphics=UserDefaults.standard.bool(forKey:"origin.graphics.economy")
+        applyGraphicsMode()
     }
     func buildWorld() {
         // The Ashen Threshold: a ruined circular sanctuary, built entirely in code.
@@ -397,9 +412,26 @@ final class ArenaController: UIViewController {
         b.layer.cornerRadius=22;b.layer.borderWidth=1;b.layer.borderColor=gold.cgColor;b.translatesAutoresizingMaskIntoConstraints=false
         if let action=action { b.addTarget(self,action:action,for:.touchUpInside) };view.addSubview(b);return b
     }
+    @objc func appWillSuspend() {
+        appSuspended=true;previous=0;frameAccumulator=0
+        joystick = .zero;guardHeld=false;guardRequested=false;pendingDodge=0;attackBuffered=false
+        arenaAudio.stopEffects();game.isPlaying=false;display?.isPaused=true
+    }
+    @objc func appDidResume() {
+        previous=0;frameAccumulator=0;frameSampleTime=0;frameSampleCount=0
+        appSuspended=false;game.isPlaying=true;display?.isPaused=false
+    }
+    func applyGraphicsMode() {
+        game.antialiasingMode=lowPowerGraphics ? .multisampling2X:.multisampling4X
+        game.preferredFramesPerSecond=lowPowerGraphics ? 30:60
+        display?.preferredFramesPerSecond=lowPowerGraphics ? 30:60
+        for (i,node) in ambientEmbers.enumerated(){node.isHidden=lowPowerGraphics && i%2==1}
+        frameSampleTime=0;frameSampleCount=0
+        UserDefaults.standard.set(lowPowerGraphics,forKey:"origin.graphics.economy")
+    }
     @objc func openArenaMenu() {
         guard !menuOpen && resultOverlay==nil else{return}
-        menuOpen=true;joystick = .zero;guardHeld=false;guardAge=99
+        menuOpen=true;joystick = .zero;guardHeld=false;guardRequested=false;pendingDodge=0;guardAge=99;attackBuffered=false;frameAccumulator=0
         arenaAudio.stopEffects()
         let menu=UIAlertController(title:"Soglia delle Ceneri",message:"Scegli una modalità. Le prove non contribuiscono al record del duello.",preferredStyle:.alert)
         func add(_ title:String,_ action:@escaping ()->Void) {
@@ -415,6 +447,14 @@ final class ArenaController: UIViewController {
                 guard let self=self else{return}
                 self.showHitboxes.toggle();self.trainingDebug.root.isHidden = !self.showHitboxes
             }
+        }
+        add(lowPowerGraphics ? "Grafica · qualità 60 FPS":"Grafica · risparmio 30 FPS") {[weak self] in
+            guard let self=self else{return}
+            self.lowPowerGraphics.toggle();self.applyGraphicsMode()
+        }
+        add(showDiagnostics ? "Nascondi prestazioni":"Mostra prestazioni") {[weak self] in
+            guard let self=self else{return}
+            self.showDiagnostics.toggle()
         }
         add("Ricomincia") {[weak self] in self?.resetPressed()}
         menu.addAction(UIAlertAction(title:"Riprendi",style:.cancel){[weak self] _ in self?.menuOpen=false})
@@ -460,7 +500,7 @@ final class ArenaController: UIViewController {
         g.setTranslation(.zero,in:game)
     }
     @objc func attackPressed(){
-        guard !ended && !menuOpen && dodgeTime<=0 && playerStun<=0 && (!guardHeld || counterWindow>0) else{return}
+        guard !ended && !menuOpen && !appSuspended && dodgeTime<=0 && playerStun<=0 && (!guardHeld || counterWindow>0) else{return}
         if attackTime>0 { if attackTime<attackDuration*0.52 {attackBuffered=true};return }
         if comboGrace<=0 {combo=0}
         guard stamina>=attackCost else{return}
@@ -482,7 +522,11 @@ final class ArenaController: UIViewController {
         feedback.impactOccurred()
     }
     @objc func dodgePressed(){
-        guard !ended && !menuOpen && playerStun<=0 && stamina>=22 && dodgeTime<=0 else{return}
+        guard !ended && !menuOpen && !appSuspended && stamina>=22 else{return}
+        if playerStun>0 || dodgeTime>0 {
+            pendingDodge=0.16;return
+        }
+        pendingDodge=0
         attackTime=0;attackBuffered=false;guardHeld=false;playerBlade=nil;combo=0;comboGrace=0;counterStrike=false;playerMove = .slash
         let jx=Float(joystick.x),jy=Float(joystick.y),m=hypot(jx,jy)
         dodgeBackward=m<=0.10
@@ -495,15 +539,21 @@ final class ArenaController: UIViewController {
         invulnerable=0;stamina-=22;staminaDelay=0.72;duelStats.dodges+=1;feedback.impactOccurred();arenaAudio.play(.dash,volume:0.65)
     }
     @objc func guardOn(){
-        if !ended && !menuOpen && playerStun<=0 && !guardHeld && stamina>=8 && dodgeTime<=0 && attackTime<=0 {
+        guard !ended && !menuOpen && !appSuspended else{return}
+        guardRequested=true
+        activateGuardIfReady()
+    }
+    func activateGuardIfReady() {
+        if guardRequested && !ended && !menuOpen && playerStun<=0 && !guardHeld && stamina>=8 && dodgeTime<=0 && attackTime<=0 {
             guardHeld=true;guardAge=0;feedback.impactOccurred()
         }
     }
-    @objc func guardOff(){guardHeld=false;guardAge=99}
+    @objc func guardOff(){guardRequested=false;guardHeld=false;guardAge=99}
     @objc func resetPressed(){
         resultOverlay?.removeFromSuperview();resultOverlay=nil
         duelStats=DuelStats();joystick = .zero;phase=0;footDistance=0;enemyFootDistance=0
         counterWindow=0;counterStrike=false;playerStun=0;counterHint.isHidden=true
+        pendingDodge=0;guardRequested=false;frameAccumulator=0;previous=0
         arenaAudio.stopEffects()
         trainingDebug.root.isHidden=true
         trainingReadout.isHidden = arenaMode == .duel
@@ -635,7 +685,7 @@ final class ArenaController: UIViewController {
         attackTime=0;attackBuffered=false;playerBlade=nil
         counterStrike=false;counterWindow=0;combo=0;comboGrace=0
         dodgeTime=0;dodgeElapsed=0;invulnerable=0
-        player.position.y=0;guardHeld=false;guardAge=99
+        player.position.y=0;guardHeld=false;guardRequested=false;guardAge=99;pendingDodge=0
         vx=0;vz=0;playerTrail.reset()
     }
     func dashCurve(_ t:Float)->Float {
@@ -643,14 +693,40 @@ final class ArenaController: UIViewController {
         return p*p*(3-2*p)
     }
     @objc func tick(_ link:CADisplayLink) {
-        let realDT=Float(previous==0 ? 1.0/60 : min(0.05,max(0,link.timestamp-previous)));previous=link.timestamp
+        let raw=previous==0 ? 1.0/Double(lowPowerGraphics ? 30:60):max(0,link.timestamp-previous)
+        previous=link.timestamp
+        if appSuspended {return}
+        let realDT=Float(min(0.10,raw))
+        frameSampleTime+=raw;frameSampleCount+=1
+        if frameSampleTime>=0.65 {
+            measuredFPS=Double(frameSampleCount)/max(0.001,frameSampleTime)
+            frameSampleTime=0;frameSampleCount=0
+        }
         effectTick(realDT)
         if !ended && !menuOpen {duelStats.elapsed+=realDT}
-        let frozen=min(realDT,impactPause);impactPause=max(0,impactPause-realDT)
-        let dt=menuOpen ? 0:realDT-frozen
-        if !ended && dt>0.00001 {
+        if menuOpen || ended {frameAccumulator=0}
+        else {frameAccumulator=min(0.10,frameAccumulator+Double(realDT))}
+        // A 60 Hz simulation is independent of 30/60 Hz display refresh.
+        let step=1.0/60.0
+        var substeps=0
+        while frameAccumulator+0.0000001>=step && substeps<6 && !ended && !menuOpen {
+            frameAccumulator=max(0,frameAccumulator-step);substeps+=1
+            let frozen=min(Float(step),impactPause)
+            impactPause=max(0,impactPause-Float(step))
+            let dt=Float(step)-frozen
+            if dt>0.00001 {simulateCombat(dt)}
+        }
+        renderHUD(link,realDT:realDT)
+    }
+    func simulateCombat(_ dt:Float) {
+        if !ended && !menuOpen {
             guardAge=min(99,guardAge+dt)
             playerStun=max(0,playerStun-dt);counterWindow=max(0,counterWindow-dt)
+            if pendingDodge>0 {
+                pendingDodge=max(0,pendingDodge-dt)
+                if pendingDodge>0 && playerStun<=0 && dodgeTime<=0 {dodgePressed()}
+            }
+            activateGuardIfReady()
             staminaDelay=max(0,staminaDelay-dt)
             enemyStagger=max(0,enemyStagger-dt)
             if attackTime<=0 {
@@ -875,6 +951,8 @@ final class ArenaController: UIViewController {
                 showDuelResult(victory:foeHP<=0 && hp>0)
             }
         }
+    }
+    func renderHUD(_ link:CADisplayLink,realDT:Float) {
         if arenaMode != .duel {
             let percent=Int((duelStats.accuracy*100).rounded())
             trainingReadout.text="COLPI \(duelStats.hits)/\(duelStats.swings) · \(percent)%\nPARATE \(duelStats.perfectParries) · SCHIVATE \(duelStats.perfectDodges)"
@@ -882,7 +960,16 @@ final class ArenaController: UIViewController {
                 trainingDebug.refresh(player:playerRig.hurtSpheres(),enemy:enemyRig.hurtSpheres(),playerBlade:bladePose(sword),enemyBlade:bladePose(foeSword))
             }
             trainingDebug.root.isHidden = !showHitboxes
-        } else {trainingDebug.root.isHidden=true}
+        } else {
+            trainingDebug.root.isHidden=true
+            if showDiagnostics {
+                trainingReadout.text=String(format:"%.0f Hz display · SIM 60 Hz",measuredFPS)
+            }
+        }
+        trainingReadout.isHidden=arenaMode == .duel && !showDiagnostics
+        if showDiagnostics && arenaMode != .duel {
+            trainingReadout.text=(trainingReadout.text ?? "")+String(format:" · %.0f Hz",measuredFPS)
+        }
         let locked=targetLocked && !ended
         if locked {
             let aim=atan2(player.position.x-enemy.position.x,player.position.z-enemy.position.z)
