@@ -50,9 +50,14 @@ final class ArenaController: UIViewController {
     var brazierFlames:[SCNNode]=[]
     var playerMove:EnemyTechnique = .slash
     var comboGrace:Float=0
-    var attackDuration:Float {playerMove.duration}
-    var attackCost:Float {combo==2 ? 19:15}
-    var attackDamage:Float {playerMove == .thrust ? 30:22}
+    var counterWindow:Float=0
+    var counterStrike=false
+    var playerStun:Float=0
+    let counterHint=UILabel()
+    let counterTint=UIColor(red:0.62,green:0.91,blue:1,alpha:1)
+    var attackDuration:Float {counterStrike ? 0.58:playerMove.duration}
+    var attackCost:Float {counterStrike || (attackTime<=0 && counterWindow>0) ? 10:(combo==2 ? 19:15)}
+    var attackDamage:Float {counterStrike ? 38:(playerMove == .thrust ? 30:22)}
     let playerVitals=VitalPanel(title:"VIANDANTE",showStamina:true)
     let enemyVitals=VitalPanel(title:"SENTINELLA",showStamina:false)
     let hint = UILabel()
@@ -326,6 +331,15 @@ final class ArenaController: UIViewController {
             enemyStatus.topAnchor.constraint(equalTo:enemyVitals.bottomAnchor,constant:4),
             enemyStatus.widthAnchor.constraint(lessThanOrEqualTo:view.safeAreaLayoutGuide.widthAnchor,multiplier:0.5)
         ])
+        counterHint.translatesAutoresizingMaskIntoConstraints=false
+        counterHint.font = .systemFont(ofSize:12,weight:.heavy)
+        counterHint.textColor=counterTint;counterHint.textAlignment = .center
+        counterHint.isUserInteractionEnabled=false;counterHint.isHidden=true
+        view.addSubview(counterHint)
+        NSLayoutConstraint.activate([
+            counterHint.centerXAnchor.constraint(equalTo:view.safeAreaLayoutGuide.centerXAnchor),
+            counterHint.bottomAnchor.constraint(equalTo:view.safeAreaLayoutGuide.bottomAnchor,constant:-42)
+        ])
         let stick=Joystick();stick.translatesAutoresizingMaskIntoConstraints=false;view.addSubview(stick)
         stick.changed={[weak self] p in self?.joystick=p}
         let attack=CombatButton(kind:0), dodge=CombatButton(kind:1), block=CombatButton(kind:2)
@@ -446,7 +460,7 @@ final class ArenaController: UIViewController {
         g.setTranslation(.zero,in:game)
     }
     @objc func attackPressed(){
-        guard !ended && !menuOpen && dodgeTime<=0 && !guardHeld else{return}
+        guard !ended && !menuOpen && dodgeTime<=0 && playerStun<=0 && (!guardHeld || counterWindow>0) else{return}
         if attackTime>0 { if attackTime<attackDuration*0.52 {attackBuffered=true};return }
         if comboGrace<=0 {combo=0}
         guard stamina>=attackCost else{return}
@@ -454,14 +468,22 @@ final class ArenaController: UIViewController {
         let targetHeading=atan2(-ex,-ez)
         let difference=atan2(sin(targetHeading-heading),cos(targetHeading-heading))
         if targetLocked || (hypot(ex,ez)<2.7 && abs(difference)<0.62) {heading=targetHeading}
-        playerMove=combo==2 ? .thrust:.slash
+        let riposte=counterWindow>0
+        let cost:Float=riposte ? 10:(combo==2 ? 19:15)
+        guard stamina>=cost else{return}
+        counterStrike=riposte;counterWindow=0
+        if riposte {
+            guardHeld=false;guardAge=99;combo=0;heading=targetHeading
+            notice("RIPOSTA",color:counterTint)
+        }
+        playerMove=(riposte || combo==2) ? .thrust:.slash
         attackHeading=heading;attackTime=attackDuration
-        stamina-=attackCost;staminaDelay=0.62;hitDone=false;playerBlade=nil;comboGrace=0;duelStats.swings+=1
+        stamina-=cost;staminaDelay=0.62;hitDone=false;playerBlade=nil;comboGrace=0;duelStats.swings+=1
         feedback.impactOccurred()
     }
     @objc func dodgePressed(){
-        guard !ended && !menuOpen && stamina>=22 && dodgeTime<=0 else{return}
-        attackTime=0;attackBuffered=false;guardHeld=false;playerBlade=nil;combo=0;comboGrace=0;playerMove = .slash
+        guard !ended && !menuOpen && playerStun<=0 && stamina>=22 && dodgeTime<=0 else{return}
+        attackTime=0;attackBuffered=false;guardHeld=false;playerBlade=nil;combo=0;comboGrace=0;counterStrike=false;playerMove = .slash
         let jx=Float(joystick.x),jy=Float(joystick.y),m=hypot(jx,jy)
         dodgeBackward=m<=0.10
         if m>0.10 {
@@ -473,7 +495,7 @@ final class ArenaController: UIViewController {
         invulnerable=0;stamina-=22;staminaDelay=0.72;duelStats.dodges+=1;feedback.impactOccurred();arenaAudio.play(.dash,volume:0.65)
     }
     @objc func guardOn(){
-        if !ended && !menuOpen && !guardHeld && stamina>=8 && dodgeTime<=0 && attackTime<=0 {
+        if !ended && !menuOpen && playerStun<=0 && !guardHeld && stamina>=8 && dodgeTime<=0 && attackTime<=0 {
             guardHeld=true;guardAge=0;feedback.impactOccurred()
         }
     }
@@ -481,6 +503,7 @@ final class ArenaController: UIViewController {
     @objc func resetPressed(){
         resultOverlay?.removeFromSuperview();resultOverlay=nil
         duelStats=DuelStats();joystick = .zero;phase=0;footDistance=0;enemyFootDistance=0
+        counterWindow=0;counterStrike=false;playerStun=0;counterHint.isHidden=true
         arenaAudio.stopEffects()
         trainingDebug.root.isHidden=true
         trainingReadout.isHidden = arenaMode == .duel
@@ -607,6 +630,14 @@ final class ArenaController: UIViewController {
         let result=previous+(d/length-previous)*(1-exp(-dt*15))
         return result
     }
+    func interruptPlayer(duration:Float) {
+        playerStun=max(playerStun,duration)
+        attackTime=0;attackBuffered=false;playerBlade=nil
+        counterStrike=false;counterWindow=0;combo=0;comboGrace=0
+        dodgeTime=0;dodgeElapsed=0;invulnerable=0
+        player.position.y=0;guardHeld=false;guardAge=99
+        vx=0;vz=0;playerTrail.reset()
+    }
     func dashCurve(_ t:Float)->Float {
         let p=max(0,min(1,(t-0.12)/0.70))
         return p*p*(3-2*p)
@@ -619,6 +650,7 @@ final class ArenaController: UIViewController {
         let dt=menuOpen ? 0:realDT-frozen
         if !ended && dt>0.00001 {
             guardAge=min(99,guardAge+dt)
+            playerStun=max(0,playerStun-dt);counterWindow=max(0,counterWindow-dt)
             staminaDelay=max(0,staminaDelay-dt)
             enemyStagger=max(0,enemyStagger-dt)
             if attackTime<=0 {
@@ -640,7 +672,7 @@ final class ArenaController: UIViewController {
             turn=atan2(sin(turn),cos(turn))
             player.eulerAngles.y += turn*(1-exp(-dt*(attackTime>0 || dodging ? 20:12)))
             let oldX=player.position.x,oldZ=player.position.z
-            let speed:Float=guardHeld ? 1.35:(attackTime>0 ? 0.35:3.5)
+            let speed:Float=playerStun>0 ? 0:(guardHeld ? 1.35:(attackTime>0 ? 0.35:3.5))
             let blend:Float=1-exp(-dt*(input>0 ? 11:15))
             vx+=(dx*speed-vx)*blend;vz+=(dz*speed-vz)*blend
             var dashP:Float=0
@@ -656,8 +688,9 @@ final class ArenaController: UIViewController {
                 if dashP>=1 {player.position.y=0}
                 invulnerable=(dashP>=0.18 && dashP<=0.72) ? 0.09:0
             } else {
-                if attackTime>0 && attackTime<attackDuration*0.68 && attackTime>attackDuration*0.49 {
-                    moveBody(player,dx:-sin(attackHeading)*dt*1.35,dz:-cos(attackHeading)*dt*1.35,other:enemy)
+                if attackTime>0 && attackTime<attackDuration*0.68 && attackTime>attackDuration*0.40 {
+                    let advance:Float=counterStrike ? 3.2:1.35
+                    moveBody(player,dx:-sin(attackHeading)*dt*advance,dz:-cos(attackHeading)*dt*advance,other:enemy)
                 }
                 moveBody(player,dx:vx*dt,dz:vz*dt,other:enemy)
                 player.position.y=0;invulnerable=max(0,invulnerable-dt)
@@ -763,18 +796,19 @@ final class ArenaController: UIViewController {
                     let damage=attackDamage
                     hitDone=true
                     duelStats.hits+=1;duelStats.damageDealt+=min(foeHP,damage)
-                    if playerMove == .thrust {duelStats.finishers+=1}
+                    if counterStrike {duelStats.ripostes+=1}
+                    else if playerMove == .thrust {duelStats.finishers+=1}
                     foeHP=max(arenaMode == .duel ? 0:1,foeHP-damage);enemyReaction=1;feedback.impactOccurred()
                     impact(at:point,color:gold,strong:playerMove == .thrust)
                     playEnemySound(.hit,volume:playerMove == .thrust ? 1:0.80)
-                    notice((playerMove == .thrust ? "FINALE COMBO":"COLPO")+"  ·  \(Int(damage))",color:gold)
+                    notice((counterStrike ? "RIPOSTA":(playerMove == .thrust ? "FINALE COMBO":"COLPO"))+"  ·  \(Int(damage))",color:counterStrike ? counterTint:gold)
                     let ax=enemy.position.x-player.position.x,az=enemy.position.z-player.position.z
                     let d=max(0.01,hypot(ax,az))
                     if arenaMode != .dummy {moveBody(enemy,dx:ax/d*0.20,dz:az/d*0.20,other:player)}
                 }
                 playerBlade=blade
                 if attackTime<=0 {
-                    playerBlade=nil;combo=(combo+1)%3;comboGrace=0.84
+                    playerBlade=nil;combo=counterStrike ? 0:(combo+1)%3;comboGrace=counterStrike ? 0:0.84;counterStrike=false
                     if attackBuffered {attackBuffered=false;attackPressed()}
                 }
             } else {playerBlade=nil}
@@ -784,15 +818,15 @@ final class ArenaController: UIViewController {
                    let point=bladeContact(blade,previous:enemyBlade,target:playerRig,oldSpheres:oldPlayerHurt,window:window) {
                     enemyHitDone=true
                     if invulnerable>0 {
-                        duelStats.perfectDodges+=1
+                        duelStats.perfectDodges+=1;counterWindow=1.15
                         arenaAudio.play(.evade,volume:0.65)
                         notice("SCHIVATA PERFETTA",color:UIColor(red:0.55,green:0.87,blue:1,alpha:1))
                     } else {
                         let ax=enemy.position.x-player.position.x,az=enemy.position.z-player.position.z
                         let facing=(-sin(player.eulerAngles.y)*ax-cos(player.eulerAngles.y)*az)/max(0.01,hypot(ax,az))
-                        let blocked=guardHeld && stamina>=8 && facing>0.35
-                        if blocked && guardAge<=0.19 {
-                            duelStats.perfectParries+=1
+                        let blocked=guardHeld && facing>0.35
+                        if blocked && stamina>=8 && guardAge<=0.19 {
+                            duelStats.perfectParries+=1;counterWindow=1.45
                             arenaAudio.play(.parry,volume:0.90)
                             stamina=min(100,stamina+10);staminaDelay=0.2
                             enemyStagger=0.95;enemyReaction=1;recoverEnemy(true)
@@ -813,6 +847,7 @@ final class ArenaController: UIViewController {
                                 arenaAudio.play(.heavy,volume:0.75)
                                 duelStats.guardBreaks+=1;duelStats.damageTaken+=min(hp,enemyMove.damage*0.65)
                                 hp=max(0,hp-enemyMove.damage*0.65);playerReaction=1
+                                interruptPlayer(duration:0.65)
                                 impact(at:point,color:enemyMove.color,strong:true)
                                 notice("GUARDIA SPEZZATA",color:enemyMove.color)
                             }
@@ -820,6 +855,7 @@ final class ArenaController: UIViewController {
                             arenaAudio.play(.hit,volume:0.9)
                             duelStats.damageTaken+=min(hp,enemyMove.damage);playerReaction=1
                             hp=max(0,hp-enemyMove.damage);playerReaction=1
+                            interruptPlayer(duration:enemyMove == .heavy ? 0.48:0.24)
                             impact(at:point,color:enemyMove.color,strong:enemyMove == .heavy)
                         }
                     }
@@ -867,9 +903,14 @@ final class ArenaController: UIViewController {
             targetMarker.isHidden = !visible
             if visible {targetMarker.center=game.convert(CGPoint(x:CGFloat(p.x),y:CGFloat(p.y)),to:view)}
         } else {targetMarker.isHidden=true}
-        attackButton?.refresh(attackTime/attackDuration,ready:!ended && stamina>=attackCost && dodgeTime<=0 && !guardHeld,active:attackTime>0)
-        dodgeButton?.refresh(dodgeTime/dodgeDuration,ready:!ended && stamina>=22,active:dodgeTime>0)
-        guardButton?.refresh(0,ready:!ended && stamina>=8 && dodgeTime<=0 && attackTime<=0,active:guardHeld)
+        counterHint.isHidden = ended || counterWindow<=0
+        if !counterHint.isHidden {
+            counterHint.text=String(format:"RIPOSTA DISPONIBILE  %.1fs",counterWindow)
+            counterHint.alpha=CGFloat(min(1,counterWindow/0.25))
+        }
+        attackButton?.refresh(attackTime/attackDuration,ready:!ended && playerStun<=0 && stamina>=attackCost && dodgeTime<=0 && (!guardHeld || counterWindow>0),active:attackTime>0 || counterWindow>0)
+        dodgeButton?.refresh(dodgeTime/dodgeDuration,ready:!ended && playerStun<=0 && stamina>=22,active:dodgeTime>0)
+        guardButton?.refresh(0,ready:!ended && playerStun<=0 && stamina>=8 && dodgeTime<=0 && attackTime<=0,active:guardHeld)
         playerVitals.refresh(health:hp,stamina:stamina,dt:realDT)
         enemyVitals.refresh(health:foeHP,stamina:0,dt:realDT)
     }
@@ -905,7 +946,7 @@ final class ArenaController: UIViewController {
         let clock=String(format:"%02d:%02d",total/60,total%60)
         let accuracy=Int((duelStats.accuracy*100).rounded())
         stack.addArrangedSubview(line("Tempo "+clock+"   |   Precisione "+String(accuracy)+"%",13,.white))
-        stack.addArrangedSubview(line("Colpi "+String(duelStats.hits)+"/"+String(duelStats.swings)+"   |   Combo finali "+String(duelStats.finishers),13,.white))
+        stack.addArrangedSubview(line("Colpi "+String(duelStats.hits)+"/"+String(duelStats.swings)+"   |   Combo finali "+String(duelStats.finishers)+"  |  Riposte "+String(duelStats.ripostes),13,.white))
         stack.addArrangedSubview(line("Parate perfette "+String(duelStats.perfectParries)+"   |   Schivate perfette "+String(duelStats.perfectDodges),12,UIColor(red:0.65,green:0.85,blue:1,alpha:1)))
         stack.addArrangedSubview(line("Danni subiti "+String(Int(duelStats.damageTaken.rounded()))+"   |   Vita "+String(Int(hp.rounded())),12,.white))
         stack.addArrangedSubview(line(newRecord ? "NUOVO RECORD LOCALE":"Record vittoria: "+String(max(previousBest,victory ? score:0)),11,gold,true))
@@ -1512,7 +1553,7 @@ final class ArenaFloorMesh {
 struct DuelStats {
     var elapsed:Float=0,damageTaken:Float=0,damageDealt:Float=0
     var swings=0,hits=0,finishers=0,dodges=0
-    var perfectDodges=0,perfectParries=0,blocks=0,guardBreaks=0
+    var perfectDodges=0,perfectParries=0,blocks=0,guardBreaks=0,ripostes=0
     var accuracy:Float {swings>0 ? min(1,Float(hits)/Float(swings)):0}
     func score(victory:Bool,health:Float)->Int {
         let survival=victory ? Int(max(0,min(100,health))*3):0
@@ -1520,7 +1561,7 @@ struct DuelStats {
         let defense=min(250,perfectParries*30+perfectDodges*25)
         let precision=Int(accuracy*180)
         let offense=Int(min(100,max(0,damageDealt))*2)
-        return max(0,(victory ? 300:0)+survival+timeBonus+defense+precision+offense+min(60,finishers*20)-guardBreaks*25)
+        return max(0,(victory ? 300:0)+survival+timeBonus+defense+precision+offense+min(60,finishers*20)+min(80,ripostes*20)-guardBreaks*25)
     }
     func rank(victory:Bool,health:Float)->String {
         guard victory else{return "RANGO D"}
