@@ -29,7 +29,12 @@ final class ArenaController: UIViewController {
     var poiseDelay:Float=0
     var enemyPressure:Float=0
     var enemyPhaseTwo=false
-    var enemyTempo:Float {enemyPhaseTwo ? 1.12:1}
+    var challenge:ArenaChallenge = .standard
+    var activeChallenge:ArenaChallenge {arenaMode == .duel ? challenge:.standard}
+    var enemyTempo:Float {activeChallenge.tempo*(enemyPhaseTwo ? 1.12:1)}
+    var enemyDamageScale:Float {activeChallenge.damageScale}
+    var enemyGuardScale:Float {activeChallenge.guardScale}
+    var perfectGuardWindow:Float {activeChallenge.perfectGuardWindow}
     let poiseBar=UIProgressView(progressViewStyle:.default)
     var enemyRecover:Float=0, enemyRecoverTotal:Float=0
     var enemyOrbitSide:Float=1
@@ -59,7 +64,7 @@ final class ArenaController: UIViewController {
     let trainingReadout=UILabel()
     var duelStats=DuelStats()
     var resultOverlay:UIView?
-    let recordKey="origin.ashenThreshold.bestScore.v1"
+    var recordKey:String {challenge.recordKey}
     var journey=WayfarerJournal.load()
     var ambientClock:Float=0
     var ambientEmbers:[SCNNode]=[]
@@ -458,7 +463,10 @@ final class ArenaController: UIViewController {
                 self?.menuOpen=false;action()
             })
         }
-        add("Duello") {[weak self] in self?.selectMode(.duel)}
+        add("Duello · "+challenge.title) {[weak self] in self?.selectMode(.duel)}
+        add("Prove della Soglia") {[weak self] in
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.35){[weak self] in self?.openChallenges()}
+        }
         add("Diario del Viandante") {[weak self] in
             DispatchQueue.main.asyncAfter(deadline:.now()+0.35){[weak self] in self?.openJournal()}
         }
@@ -482,6 +490,36 @@ final class ArenaController: UIViewController {
         menu.addAction(UIAlertAction(title:"Riprendi",style:.cancel){[weak self] _ in self?.menuOpen=false})
         present(menu,animated:true)
     }
+    func challengeUnlocked(_ value:ArenaChallenge)->Bool {
+        switch value {
+        case .standard:return true
+        case .veteran:return journey.wins>=3
+        case .eclipse:return journey.seals.contains("master") && UserDefaults.standard.integer(forKey:ArenaChallenge.veteran.recordKey)>0
+        }
+    }
+    func openChallenges() {
+        guard !menuOpen && resultOverlay==nil && presentedViewController==nil else{return}
+        menuOpen=true;joystick = .zero;guardHeld=false;guardRequested=false;pendingDodge=0;frameAccumulator=0
+        let message=ArenaChallenge.allCases.map { tier -> String in
+            let best=max(0,UserDefaults.standard.integer(forKey:tier.recordKey))
+            let status=challengeUnlocked(tier) ? "Record: "+String(best):tier.requirement
+            return tier.title+" — "+tier.description+"\n"+status
+        }.joined(separator:"\n\n")
+        let alert=UIAlertController(title:"Prove della Soglia",message:message,preferredStyle:.alert)
+        for tier in ArenaChallenge.allCases {
+            let action=UIAlertAction(title:tier.title,style:.default){[weak self] _ in
+                guard let self=self else{return}
+                self.menuOpen=false
+                guard self.challengeUnlocked(tier) else{return}
+                self.challenge=tier
+                self.selectMode(.duel)
+            }
+            action.isEnabled=challengeUnlocked(tier)
+            alert.addAction(action)
+        }
+        alert.addAction(UIAlertAction(title:"Chiudi",style:.cancel){[weak self] _ in self?.menuOpen=false})
+        present(alert,animated:true)
+    }
     func openJournal() {
         guard !menuOpen && resultOverlay==nil && presentedViewController==nil else{return}
         menuOpen=true;joystick = .zero;guardHeld=false;guardRequested=false;pendingDodge=0;frameAccumulator=0
@@ -501,7 +539,7 @@ final class ArenaController: UIViewController {
     func selectMode(_ mode:ArenaMode) {
         arenaMode=mode;showHitboxes=false
         resetPressed()
-        notice(mode == .duel ? "DUELLO":(mode == .dummy ? "PROVA DELLA LAMA":"PROVA DELLA DIFESA"),color:gold)
+        notice(mode == .duel ? "DUELLO · "+challenge.title.uppercased():(mode == .dummy ? "PROVA DELLA LAMA":"PROVA DELLA DIFESA"),color:gold)
     }
     @objc func toggleSound() {
         arenaAudio.muted.toggle()
@@ -595,7 +633,7 @@ final class ArenaController: UIViewController {
         arenaAudio.stopEffects()
         trainingDebug.root.isHidden=true
         trainingReadout.isHidden = arenaMode == .duel
-        hp=100;foeHP=100;stamina=100;ended=false;attackTime=0;dodgeTime=0;enemyAttack=1.5;invulnerable=0;player.position=v(0,0,3);enemy.position=v(0,0,-3);player.opacity=1;enemy.opacity=1;player.eulerAngles=v(0,0,0);enemy.eulerAngles=v(0,.pi,0);heading=0;vx=0;vz=0;stride=0;guardHeld=false;attackBuffered=false;combo=0;comboGrace=0;playerMove = .slash;dodgeElapsed=0;playerRig.resetBlend();enemyRig.resetBlend();enemyPhase=0;enemyGait=0;playerReaction=0;enemyReaction=0;enemySwinging=false;enemyHitDone=false;enemyHeading = .pi;playerBlade=nil;enemyBlade=nil;player.removeAllActions();enemy.removeAllActions();hint.text=arenaMode == .duel ? "SOGLIA DELLE CENERI":"ADDESTRAMENTO";enemyStagger=0;enemyMove = .slash;enemyTurn=0;enemyPoise=100;poiseDelay=0;enemyPressure=0;enemyPhaseTwo=false;enemyRecover=0;enemyRecoverTotal=0;enemyOrbitSide=1;targetLocked=false;cameraYaw=0;cameraPitch=0;playerGaitDirection=SIMD2<Float>(0,1);enemyGaitDirection=SIMD2<Float>(0,1);refreshLockButton();enemyStatus.text="SENTINELLA  •  OSSERVA";guardAge=99;staminaDelay=0;impactPause=0;cameraKick=0;combatNoticeTime=0;combatNotice.alpha=0;enemyWarning.isHidden=true;playerTrail.reset();enemyTrail.reset();for spark in sparks {spark.node.removeFromParentNode()};sparks.removeAll()}
+        hp=100;foeHP=100;stamina=100;ended=false;attackTime=0;dodgeTime=0;enemyAttack=1.5;invulnerable=0;player.position=v(0,0,3);enemy.position=v(0,0,-3);player.opacity=1;enemy.opacity=1;player.eulerAngles=v(0,0,0);enemy.eulerAngles=v(0,.pi,0);heading=0;vx=0;vz=0;stride=0;guardHeld=false;attackBuffered=false;combo=0;comboGrace=0;playerMove = .slash;dodgeElapsed=0;playerRig.resetBlend();enemyRig.resetBlend();enemyPhase=0;enemyGait=0;playerReaction=0;enemyReaction=0;enemySwinging=false;enemyHitDone=false;enemyHeading = .pi;playerBlade=nil;enemyBlade=nil;player.removeAllActions();enemy.removeAllActions();hint.text=arenaMode == .duel ? (challenge == .standard ? "SOGLIA DELLE CENERI":challenge.title.uppercased()):"ADDESTRAMENTO";enemyStagger=0;enemyMove = .slash;enemyTurn=0;enemyPoise=100;poiseDelay=0;enemyPressure=0;enemyPhaseTwo=false;enemyRecover=0;enemyRecoverTotal=0;enemyOrbitSide=1;targetLocked=false;cameraYaw=0;cameraPitch=0;playerGaitDirection=SIMD2<Float>(0,1);enemyGaitDirection=SIMD2<Float>(0,1);refreshLockButton();enemyStatus.text="SENTINELLA  •  OSSERVA";guardAge=99;staminaDelay=0;impactPause=0;cameraKick=0;combatNoticeTime=0;combatNotice.alpha=0;enemyWarning.isHidden=true;playerTrail.reset();enemyTrail.reset();for spark in sparks {spark.node.removeFromParentNode()};sparks.removeAll()}
     func distance()->Float { hypot(player.position.x-enemy.position.x,player.position.z-enemy.position.z) }
     func clamp(_ n:SCNNode){let r=hypot(n.position.x,n.position.z);if r>10.9{n.position.x *= 10.9/r;n.position.z *= 10.9/r}}
     func moveBody(_ node:SCNNode, dx:Float, dz:Float, other:SCNNode) {
@@ -701,7 +739,7 @@ final class ArenaController: UIViewController {
         let chosen:EnemyTechnique
         if arenaMode != .duel {chosen=baseline}
         else if enemyTurn==0 {chosen = .slash}
-        else if enemyPressure>0.67 && previous != .heavy {chosen = .heavy}
+        else if enemyPressure>activeChallenge.pressureThreshold && previous != .heavy {chosen = .heavy}
         else if distance()>1.85 && previous != .thrust {chosen = .thrust}
         else if enemyPhaseTwo && enemyTurn%3==0 && previous != .heavy {chosen = .heavy}
         else if baseline==previous {chosen=previous == .slash ? .thrust:.slash}
@@ -722,9 +760,9 @@ final class ArenaController: UIViewController {
     }
     func damagePoise(_ amount:Float) {
         guard arenaMode != .dummy,enemyStagger<=0,foeHP>0 else{return}
-        enemyPoise=max(0,enemyPoise-amount);poiseDelay=1.6
+        enemyPoise=max(0,enemyPoise-amount);poiseDelay=activeChallenge.poiseDelay
         if enemyPoise<=0 {
-            enemyStagger=1.65;enemyReaction=1;recoverEnemy(true)
+            enemyStagger=activeChallenge.breakDuration;enemyReaction=1;recoverEnemy(true)
             enemyRecover=0.28;enemyRecoverTotal=0.28
             enemyWarning.isHidden=true;enemyTrail.reset()
             enemyPoise=100;poiseDelay=2.2
@@ -791,10 +829,10 @@ final class ArenaController: UIViewController {
             staminaDelay=max(0,staminaDelay-dt)
             enemyStagger=max(0,enemyStagger-dt)
             poiseDelay=max(0,poiseDelay-dt)
-            if poiseDelay<=0 && enemyStagger<=0 {enemyPoise=min(100,enemyPoise+dt*13)}
+            if poiseDelay<=0 && enemyStagger<=0 {enemyPoise=min(100,enemyPoise+dt*activeChallenge.poiseRegen)}
             let pressure:Float=guardHeld ? 1:0
             enemyPressure+=(pressure-enemyPressure)*(1-exp(-dt*1.6))
-            if arenaMode == .duel && !enemyPhaseTwo && foeHP<=45 && foeHP>0 {
+            if arenaMode == .duel && !enemyPhaseTwo && foeHP<=activeChallenge.phaseThreshold && foeHP>0 {
                 enemyPhaseTwo=true
                 notice("LA SENTINELLA SI RISVEGLIA",color:UIColor(red:1,green:0.43,blue:0.22,alpha:1))
             }
@@ -971,7 +1009,7 @@ final class ArenaController: UIViewController {
                         let ax=enemy.position.x-player.position.x,az=enemy.position.z-player.position.z
                         let facing=(-sin(player.eulerAngles.y)*ax-cos(player.eulerAngles.y)*az)/max(0.01,hypot(ax,az))
                         let blocked=guardHeld && facing>0.35
-                        if blocked && stamina>=8 && guardAge<=0.19 {
+                        if blocked && stamina>=8 && guardAge<=perfectGuardWindow {
                             duelStats.perfectParries+=1;counterWindow=1.45
                             arenaAudio.play(.parry,volume:0.90)
                             stamina=min(100,stamina+10);staminaDelay=0.2
@@ -982,26 +1020,29 @@ final class ArenaController: UIViewController {
                             notice("PARATA PERFETTA",color:UIColor(red:0.57,green:0.86,blue:1,alpha:1))
                             feedback.impactOccurred()
                         } else if blocked {
-                            let cost=enemyMove.guardCost
+                            let cost=enemyMove.guardCost*enemyGuardScale
                             if stamina>=cost {
                                 arenaAudio.play(.block,volume:0.8)
-                                duelStats.blocks+=1;duelStats.damageTaken+=min(hp,enemyMove.chip)
-                                stamina-=cost;staminaDelay=0.55;hp=max(0,hp-enemyMove.chip);playerReaction=0.28
+                                let chip=enemyMove.chip*enemyDamageScale
+                                duelStats.blocks+=1;duelStats.damageTaken+=min(hp,chip)
+                                stamina-=cost;staminaDelay=0.55;hp=max(0,hp-chip);playerReaction=0.28
                                 impact(at:point,color:gold,strong:false)
                                 notice("PARATA",color:gold)
                             } else {
                                 stamina=0;staminaDelay=1.0;guardHeld=false;guardAge=99
                                 arenaAudio.play(.heavy,volume:0.75)
-                                duelStats.guardBreaks+=1;duelStats.damageTaken+=min(hp,enemyMove.damage*0.65)
-                                hp=max(0,hp-enemyMove.damage*0.65);playerReaction=1
+                                let damage=enemyMove.damage*0.65*enemyDamageScale
+                                duelStats.guardBreaks+=1;duelStats.damageTaken+=min(hp,damage)
+                                hp=max(0,hp-damage);playerReaction=1
                                 interruptPlayer(duration:0.65)
                                 impact(at:point,color:enemyMove.color,strong:true)
                                 notice("GUARDIA SPEZZATA",color:enemyMove.color)
                             }
                         } else {
                             arenaAudio.play(.hit,volume:0.9)
-                            duelStats.damageTaken+=min(hp,enemyMove.damage);playerReaction=1
-                            hp=max(0,hp-enemyMove.damage);playerReaction=1
+                            let damage=enemyMove.damage*enemyDamageScale
+                            duelStats.damageTaken+=min(hp,damage);playerReaction=1
+                            hp=max(0,hp-damage);playerReaction=1
                             interruptPlayer(duration:enemyMove == .heavy ? 0.48:0.24)
                             impact(at:point,color:enemyMove.color,strong:enemyMove == .heavy)
                         }
@@ -1103,7 +1144,7 @@ final class ArenaController: UIViewController {
             return l
         }
         let rank=duelStats.rank(victory:victory,health:hp)
-        stack.addArrangedSubview(line(victory ? "SENTINELLA SCONFITTA":"IL VIANDANTE È CADUTO",17,gold,true))
+        stack.addArrangedSubview(line((victory ? "VITTORIA":"SCONFITTA")+"  ·  "+challenge.title.uppercased(),17,gold,true))
         stack.addArrangedSubview(line(rank+"  ·  "+String(score)+" PUNTI",25,.white,true))
         let total=max(0,Int(duelStats.elapsed.rounded(.down)))
         let clock=String(format:"%02d:%02d",total/60,total%60)
@@ -1115,7 +1156,7 @@ final class ArenaController: UIViewController {
         stack.addArrangedSubview(line("Danni subiti "+String(Int(duelStats.damageTaken.rounded()))+"   |   Vita "+String(Int(hp.rounded())),12,.white))
         let rewardText="+\(reward.xp) XP  ·  Liv. \(journey.level)"+(reward.newSeals.isEmpty ? "":"  ·  +\(reward.newSeals.count) sigilli")
         stack.addArrangedSubview(line(rewardText,11,gold,true))
-        stack.addArrangedSubview(line(newRecord ? "NUOVO RECORD LOCALE":"Record vittoria: "+String(max(previousBest,victory ? score:0)),11,gold,true))
+        stack.addArrangedSubview(line(newRecord ? "NUOVO RECORD DELLA PROVA":"Record della prova: "+String(max(previousBest,victory ? score:0)),11,gold,true))
         let retry=UIButton(type:.system)
         retry.setTitle("AFFRONTA DI NUOVO",for:.normal)
         retry.setTitleColor(.white,for:.normal)
@@ -2129,4 +2170,41 @@ struct WayfarerJournal:Codable {
         xp=min(1_000_000,max(0,xp)+reward)
         return (reward,earned)
     }
+}
+
+
+// Difficulty tiers share the same combat engine but keep separate local records.
+// Unlocks require demonstrated mastery; no purchased or numerical player upgrades.
+enum ArenaChallenge:String,CaseIterable {
+    case standard,veteran,eclipse
+    var title:String {
+        switch self {case .standard:return "Soglia";case .veteran:return "Custode";case .eclipse:return "Eclissi"}
+    }
+    var description:String {
+        switch self {
+        case .standard:return "Il duello originale"
+        case .veteran:return "Ritmo serrato, guardia sotto pressione"
+        case .eclipse:return "Tempismo rigoroso, Sentinella implacabile"
+        }
+    }
+    var requirement:String {
+        switch self {
+        case .standard:return "Disponibile"
+        case .veteran:return "Si sblocca con 3 vittorie"
+        case .eclipse:return "Richiede il sigillo Custode e una vittoria nella prova Custode"
+        }
+    }
+    var recordKey:String {
+        let base="origin.ashenThreshold.bestScore.v1"
+        return self == .standard ? base:base+"."+rawValue
+    }
+    var tempo:Float {switch self {case .standard:return 1;case .veteran:return 1.18;case .eclipse:return 1.32}}
+    var damageScale:Float {switch self {case .standard:return 1;case .veteran:return 1.20;case .eclipse:return 1.45}}
+    var guardScale:Float {switch self {case .standard:return 1;case .veteran:return 1.12;case .eclipse:return 1.26}}
+    var perfectGuardWindow:Float {switch self {case .standard:return 0.19;case .veteran:return 0.16;case .eclipse:return 0.13}}
+    var phaseThreshold:Float {switch self {case .standard:return 45;case .veteran:return 55;case .eclipse:return 65}}
+    var pressureThreshold:Float {switch self {case .standard:return 0.67;case .veteran:return 0.58;case .eclipse:return 0.48}}
+    var poiseDelay:Float {switch self {case .standard:return 1.6;case .veteran:return 1.35;case .eclipse:return 1.1}}
+    var poiseRegen:Float {switch self {case .standard:return 13;case .veteran:return 16;case .eclipse:return 20}}
+    var breakDuration:Float {switch self {case .standard:return 1.65;case .veteran:return 1.42;case .eclipse:return 1.20}}
 }
