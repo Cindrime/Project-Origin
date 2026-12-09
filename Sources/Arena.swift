@@ -21,6 +21,13 @@ final class ArenaController: UIViewController {
     var playerRig:FighterRig!, enemyRig:FighterRig!
     var enemyPhase:Float=0, enemyGait:Float=0
     var playerReaction:Float=0, enemyReaction:Float=0
+    var enemyStagger:Float=0, guardAge:Float=99, staminaDelay:Float=0
+    var impactPause:Float=0, cameraKick:Float=0, combatNoticeTime:Float=0
+    let combatNotice=UILabel()
+    let enemyWarning=SCNNode()
+    let playerTrail=BladeRibbon(tint:UIColor(red:1,green:0.80,blue:0.43,alpha:1))
+    let enemyTrail=BladeRibbon(tint:UIColor(red:1,green:0.35,blue:0.28,alpha:1))
+    var sparks:[ArenaSpark]=[]
     let attackDuration:Float=0.76
     let hud = UILabel(), hint = UILabel()
     var joystick = CGPoint.zero
@@ -80,6 +87,7 @@ final class ArenaController: UIViewController {
         scene.rootNode.addChildNode(camera);game.pointOfView=camera;camera.position=v(0,5,11)
         camera.look(at:v(0,1,1))
         makeHUD()
+        configureCombatEffects()
         display=CADisplayLink(target:self,selector:#selector(tick(_:)));display?.add(to:.main,forMode:.common)
     }
     func buildWorld() {
@@ -118,6 +126,17 @@ final class ArenaController: UIViewController {
         hud.translatesAutoresizingMaskIntoConstraints=false;view.addSubview(hud)
         hint.text="ORIGIN  /  ARENA";hint.textColor=gold;hint.font = .systemFont(ofSize:17,weight:.bold);hint.textAlignment = .center
         hint.translatesAutoresizingMaskIntoConstraints=false;view.addSubview(hint)
+        combatNotice.translatesAutoresizingMaskIntoConstraints=false
+        combatNotice.textAlignment = .center
+        combatNotice.font = .systemFont(ofSize:16,weight:.heavy)
+        combatNotice.textColor=gold;combatNotice.alpha=0
+        combatNotice.isUserInteractionEnabled=false
+        view.addSubview(combatNotice)
+        NSLayoutConstraint.activate([
+            combatNotice.centerXAnchor.constraint(equalTo:view.safeAreaLayoutGuide.centerXAnchor),
+            combatNotice.topAnchor.constraint(equalTo:hint.bottomAnchor,constant:12),
+            combatNotice.widthAnchor.constraint(lessThanOrEqualTo:view.safeAreaLayoutGuide.widthAnchor, multiplier:0.55)
+        ])
         let stick=Joystick();stick.translatesAutoresizingMaskIntoConstraints=false;view.addSubview(stick)
         stick.changed={[weak self] p in self?.joystick=p}
         let attack=CombatButton(kind:0), dodge=CombatButton(kind:1), block=CombatButton(kind:2)
@@ -157,7 +176,7 @@ final class ArenaController: UIViewController {
         guard stamina>=15 else{return}
         let ex=enemy.position.x-player.position.x, ez=enemy.position.z-player.position.z
         if hypot(ex,ez)<3.7 { heading=atan2(-ex,-ez) }
-        attackHeading=heading;attackTime=attackDuration;stamina-=15;hitDone=false;playerBlade=nil
+        attackHeading=heading;attackTime=attackDuration;stamina-=15;staminaDelay=0.62;hitDone=false;playerBlade=nil
         feedback.impactOccurred()
     }
     @objc func dodgePressed(){
@@ -171,11 +190,15 @@ final class ArenaController: UIViewController {
             heading=atan2(-dodgeX,-dodgeZ)
         } else {dodgeX=sin(heading);dodgeZ=cos(heading)}
         vx=0;vz=0;dodgeElapsed=0;dodgeTime=dodgeDuration
-        invulnerable=0;stamina-=22;feedback.impactOccurred()
+        invulnerable=0;stamina-=22;staminaDelay=0.72;feedback.impactOccurred()
     }
-    @objc func guardOn(){if !ended && stamina>=8 && dodgeTime<=0 && attackTime<=0 {guardHeld=true;feedback.impactOccurred()}}
-    @objc func guardOff(){guardHeld=false}
-    @objc func resetPressed(){hp=100;foeHP=100;stamina=100;ended=false;attackTime=0;dodgeTime=0;enemyAttack=1.5;invulnerable=0;player.position=v(0,0,3);enemy.position=v(0,0,-3);player.opacity=1;enemy.opacity=1;player.eulerAngles=v(0,0,0);enemy.eulerAngles=v(0,.pi,0);heading=0;vx=0;vz=0;stride=0;guardHeld=false;attackBuffered=false;combo=0;dodgeElapsed=0;enemyPhase=0;enemyGait=0;playerReaction=0;enemyReaction=0;enemySwinging=false;enemyHitDone=false;enemyHeading = .pi;playerBlade=nil;enemyBlade=nil;player.removeAllActions();enemy.removeAllActions();hint.text="ORIGIN  /  ARENA"}
+    @objc func guardOn(){
+        if !ended && !guardHeld && stamina>=8 && dodgeTime<=0 && attackTime<=0 {
+            guardHeld=true;guardAge=0;feedback.impactOccurred()
+        }
+    }
+    @objc func guardOff(){guardHeld=false;guardAge=99}
+    @objc func resetPressed(){hp=100;foeHP=100;stamina=100;ended=false;attackTime=0;dodgeTime=0;enemyAttack=1.5;invulnerable=0;player.position=v(0,0,3);enemy.position=v(0,0,-3);player.opacity=1;enemy.opacity=1;player.eulerAngles=v(0,0,0);enemy.eulerAngles=v(0,.pi,0);heading=0;vx=0;vz=0;stride=0;guardHeld=false;attackBuffered=false;combo=0;dodgeElapsed=0;enemyPhase=0;enemyGait=0;playerReaction=0;enemyReaction=0;enemySwinging=false;enemyHitDone=false;enemyHeading = .pi;playerBlade=nil;enemyBlade=nil;player.removeAllActions();enemy.removeAllActions();hint.text="ORIGIN  /  ARENA";enemyStagger=0;guardAge=99;staminaDelay=0;impactPause=0;cameraKick=0;combatNoticeTime=0;combatNotice.alpha=0;enemyWarning.isHidden=true;playerTrail.reset();enemyTrail.reset();for spark in sparks {spark.node.removeFromParentNode()};sparks.removeAll()}
     func distance()->Float { hypot(player.position.x-enemy.position.x,player.position.z-enemy.position.z) }
     func clamp(_ n:SCNNode){let r=hypot(n.position.x,n.position.z);if r>10.9{n.position.x *= 10.9/r;n.position.z *= 10.9/r}}
     func moveBody(_ node:SCNNode, dx:Float, dz:Float, other:SCNNode) {
@@ -213,13 +236,59 @@ final class ArenaController: UIViewController {
         }
         return false
     }
+    func configureCombatEffects() {
+        scene.rootNode.addChildNode(playerTrail.node)
+        scene.rootNode.addChildNode(enemyTrail.node)
+        let ring=SCNTorus(ringRadius:0.77,pipeRadius:0.021)
+        let m=SCNMaterial()
+        m.lightingModel = .constant;m.diffuse.contents=UIColor(red:1,green:0.38,blue:0.10,alpha:0.85)
+        m.blendMode = .add;m.writesToDepthBuffer=false
+        ring.materials=[m];enemyWarning.geometry=ring;enemyWarning.isHidden=true
+        enemyWarning.renderingOrder=5;scene.rootNode.addChildNode(enemyWarning)
+    }
+    func notice(_ message:String,color:UIColor) {
+        combatNotice.text=message;combatNotice.textColor=color
+        combatNotice.alpha=1;combatNoticeTime=0.95
+    }
+    func impact(at point:SIMD3<Float>,color:UIColor,strong:Bool) {
+        impactPause=max(impactPause,strong ? 0.065:0.042)
+        cameraKick=max(cameraKick,strong ? 0.095:0.045)
+        let count=strong ? 12:7
+        for i in 0..<count {
+            let a=Float(i)*2.399963,dy:Float=0.6+Float(i%4)*0.45
+            let n=SCNNode(geometry:SCNSphere(radius:strong ? 0.031:0.022))
+            let m=SCNMaterial();m.lightingModel = .constant;m.diffuse.contents=color
+            m.blendMode = .add;m.writesToDepthBuffer=false;n.geometry?.materials=[m]
+            n.simdPosition=point;scene.rootNode.addChildNode(n)
+            sparks.append(ArenaSpark(node:n,velocity:SIMD3<Float>(cos(a)*2.4,dy,sin(a)*2.4),life:0.24+Float(i%3)*0.055))
+        }
+        while sparks.count>48 {sparks.removeFirst().node.removeFromParentNode()}
+    }
+    func effectTick(_ dt:Float) {
+        combatNoticeTime=max(0,combatNoticeTime-dt)
+        combatNotice.alpha=CGFloat(min(1,combatNoticeTime/0.24))
+        cameraKick=max(0,cameraKick-dt*0.52)
+        for i in sparks.indices.reversed() {
+            sparks[i].life-=dt
+            if sparks[i].life<=0 {sparks[i].node.removeFromParentNode();sparks.remove(at:i);continue}
+            sparks[i].velocity.y-=dt*6
+            sparks[i].node.simdPosition += sparks[i].velocity*dt
+            sparks[i].node.opacity=CGFloat(min(1,sparks[i].life/0.14))
+        }
+    }
     func dashCurve(_ t:Float)->Float {
         let p=max(0,min(1,(t-0.12)/0.70))
         return p*p*(3-2*p)
     }
     @objc func tick(_ link:CADisplayLink) {
-        let dt=Float(previous==0 ? 1.0/60 : min(0.05,link.timestamp-previous));previous=link.timestamp
-        if !ended {
+        let realDT=Float(previous==0 ? 1.0/60 : min(0.05,max(0,link.timestamp-previous)));previous=link.timestamp
+        effectTick(realDT)
+        let frozen=min(realDT,impactPause);impactPause=max(0,impactPause-realDT)
+        let dt=realDT-frozen
+        if !ended && dt>0.00001 {
+            guardAge=min(99,guardAge+dt)
+            staminaDelay=max(0,staminaDelay-dt)
+            enemyStagger=max(0,enemyStagger-dt)
             let jx=Float(joystick.x),jy=Float(joystick.y),mag=min(1,hypot(jx,jy))
             let input:Float=mag>0.10 ? (mag-0.10)/0.90:0
             let ux=mag>0.10 ? jx/mag*input:0,uy=mag>0.10 ? jy/mag*input:0
@@ -256,11 +325,11 @@ final class ArenaController: UIViewController {
             let gaitTarget:Float=dodging ? 0:min(1,moved/max(dt,0.001)/3.5)
             stride+=(gaitTarget-stride)*(1-exp(-dt*13))
             if !dodging {phase += moved/1.48*2 * .pi}
-            stamina=min(100,stamina+dt*(guardHeld ? 6:19))
+            if staminaDelay<=0 && !guardHeld {stamina=min(100,stamina+dt*21)}
             let ex=player.position.x-enemy.position.x,ez=player.position.z-enemy.position.z
             let dist=max(0.01,hypot(ex,ez))
             let oldEX=enemy.position.x,oldEZ=enemy.position.z
-            if !enemySwinging {
+            if !enemySwinging && enemyStagger<=0 {
                 let target=atan2(-ex,-ez),turn=target-enemy.eulerAngles.y
                 enemy.eulerAngles.y += atan2(sin(turn),cos(turn))*(1-exp(-dt*12))
                 enemyHeading=enemy.eulerAngles.y
@@ -279,11 +348,22 @@ final class ArenaController: UIViewController {
             let ep=enemySwinging ? 1-enemyAttack/0.76:0
             playerReaction=max(0,playerReaction-dt*3.8);enemyReaction=max(0,enemyReaction-dt*3.8)
             playerRig.pose(phase:phase,gait:stride,attack:swinging ? ap:nil,side:combo%2==0 ? 1:-1,dodge:dodging ? dashP:nil,backward:dodgeBackward,guarding:guardHeld,reaction:playerReaction)
-            enemyRig.pose(phase:enemyPhase,gait:enemyGait,attack:enemySwinging ? ep:nil,side:1,dodge:nil,backward:false,guarding:false,reaction:enemyReaction)
+            enemyRig.pose(phase:enemyPhase,gait:enemyGait,attack:enemySwinging ? ep:nil,side:1,dodge:nil,backward:false,guarding:false,reaction:max(enemyReaction,min(1,enemyStagger*1.1)))
+            enemyWarning.isHidden = !enemySwinging || ep>=0.39
+            if !enemyWarning.isHidden {
+                enemyWarning.position=v(enemy.position.x,0.035,enemy.position.z)
+                enemyWarning.opacity=CGFloat(0.35+0.65*smooth(ep/0.39))
+                let scale:Float=1.18-0.18*smooth(ep/0.39)
+                enemyWarning.scale=v(scale,1,scale)
+            }
+            playerTrail.update(pose:swinging && ap>=0.30 && ap<=0.72 ? bladePose(sword):nil,dt:dt)
+            enemyTrail.update(pose:enemySwinging && ep>=0.30 && ep<=0.72 ? bladePose(foeSword):nil,dt:dt)
             if swinging {
                 let blade=bladePose(sword)
                 if ap>=0.37 && ap<=0.70 && !hitDone && bladeHits(blade,previous:playerBlade,target:enemyRig) {
                     hitDone=true;foeHP=max(0,foeHP-22);enemyReaction=1;feedback.impactOccurred()
+                    impact(at:(blade.0+blade.1)*0.5,color:gold,strong:false)
+                    notice("COLPO  ·  22",color:gold)
                     let ax=enemy.position.x-player.position.x,az=enemy.position.z-player.position.z
                     let d=max(0.01,hypot(ax,az))
                     moveBody(enemy,dx:ax/d*0.20,dz:az/d*0.20,other:player)
@@ -298,25 +378,42 @@ final class ArenaController: UIViewController {
                 let blade=bladePose(foeSword)
                 if ep>=0.37 && ep<=0.70 && !enemyHitDone && bladeHits(blade,previous:enemyBlade,target:playerRig) {
                     enemyHitDone=true
-                    if invulnerable<=0 {
+                    if invulnerable>0 {
+                        notice("SCHIVATA PERFETTA",color:UIColor(red:0.55,green:0.87,blue:1,alpha:1))
+                    } else {
                         let ax=enemy.position.x-player.position.x,az=enemy.position.z-player.position.z
                         let facing=(-sin(player.eulerAngles.y)*ax-cos(player.eulerAngles.y)*az)/max(0.01,hypot(ax,az))
                         let blocked=guardHeld && stamina>=8 && facing>0.35
-                        hp=max(0,hp-(blocked ? 3:14))
-                        if blocked {stamina-=8;playerReaction=0.28} else {playerReaction=1}
+                        let point=(blade.0+blade.1)*0.5
+                        if blocked && guardAge<=0.19 {
+                            stamina=min(100,stamina+10);staminaDelay=0.2
+                            enemyStagger=0.95;enemyReaction=1;enemySwinging=false;enemyAttack=1.65
+                            enemyWarning.isHidden=true;enemyTrail.reset()
+                            impact(at:point,color:UIColor(red:0.57,green:0.86,blue:1,alpha:1),strong:true)
+                            notice("PARATA PERFETTA",color:UIColor(red:0.57,green:0.86,blue:1,alpha:1))
+                            feedback.impactOccurred()
+                        } else if blocked {
+                            stamina-=8;staminaDelay=0.5;hp=max(0,hp-3);playerReaction=0.28
+                            impact(at:point,color:gold,strong:false)
+                            notice("PARATA",color:gold)
+                        } else {
+                            hp=max(0,hp-14);playerReaction=1
+                            impact(at:point,color:UIColor(red:1,green:0.55,blue:0.37,alpha:1),strong:false)
+                        }
                     }
                 }
-                enemyBlade=blade
+                enemyBlade=enemySwinging ? blade:nil
                 if enemyAttack<=0 {enemySwinging=false;enemyAttack=1.65;enemyBlade=nil}
             }
             if hp<=0 || foeHP<=0 {
-                ended=true;hint.text=foeHP<=0 ? "VITTORIA — ↻ per riprovare":"SCONFITTA — ↻ per riprovare"
+                ended=true;enemyWarning.isHidden=true;playerTrail.reset();enemyTrail.reset();hint.text=foeHP<=0 ? "VITTORIA — ↻ per riprovare":"SCONFITTA — ↻ per riprovare"
                 let dead=foeHP<=0 ? enemy:player
                 dead.runAction(.rotateTo(x:CGFloat.pi/2,y:CGFloat(dead.eulerAngles.y),z:0,duration:0.45))
             }
         }
-        let desired=v(player.position.x+sin(cameraYaw)*6.7,4.35,player.position.z+cos(cameraYaw)*6.7)
-        let k:Float=1-exp(-dt*6)
+        let shake=cameraKick*sin(Float(link.timestamp.truncatingRemainder(dividingBy:10))*72)
+        let desired=v(player.position.x+sin(cameraYaw)*6.7+shake*cos(cameraYaw),4.35+shake*0.25,player.position.z+cos(cameraYaw)*6.7-shake*sin(cameraYaw))
+        let k:Float=1-exp(-realDT*6)
         camera.position.x+=(desired.x-camera.position.x)*k;camera.position.y+=(desired.y-camera.position.y)*k;camera.position.z+=(desired.z-camera.position.z)*k
         camera.look(at:v(player.position.x,1.15,player.position.z))
         attackButton?.refresh(attackTime/attackDuration,ready:!ended && stamina>=15 && dodgeTime<=0 && !guardHeld,active:attackTime>0)
@@ -606,5 +703,58 @@ final class FighterRig {
             a.append((elbows[i].simdConvertPosition(SIMD3<Float>(0,-0.15,0),to:nil),0.11))
         }
         return a
+    }
+}
+
+
+struct ArenaSpark {
+    let node:SCNNode
+    var velocity:SIMD3<Float>
+    var life:Float
+}
+
+// A short world-space ribbon, derived directly from the animated blade.
+final class BladeRibbon {
+    let node=SCNNode()
+    let material=SCNMaterial()
+    var samples:[(a:SIMD3<Float>,b:SIMD3<Float>,age:Float)]=[]
+    init(tint:UIColor) {
+        material.lightingModel = .constant
+        material.diffuse.contents=tint
+        material.transparency=0.44
+        material.blendMode = .add
+        material.isDoubleSided=true
+        material.writesToDepthBuffer=false
+        node.renderingOrder=6;node.isHidden=true
+    }
+    func reset(){samples.removeAll();node.geometry=nil;node.isHidden=true}
+    func update(pose:(SIMD3<Float>,SIMD3<Float>)?,dt:Float){
+        if dt<=0{return}
+        for i in samples.indices {samples[i].age+=dt}
+        samples.removeAll{$0.age>0.13}
+        if let p=pose {
+            if let last=samples.last,simd_distance(last.b,p.1)>1.3 {samples.removeAll()}
+            if samples.last.map({simd_distance($0.b,p.1)>0.025}) ?? true {
+                samples.append((p.0+(p.1-p.0)*0.35,p.1,0))
+            }
+        }
+        if samples.count>9 {samples.removeFirst(samples.count-9)}
+        guard samples.count>=2 else {node.geometry=nil;node.isHidden=true;return}
+        var vertices:[SCNVector3]=[],indices:[UInt16]=[]
+        for (i,s) in samples.enumerated() {
+            let fade=max(0.08,1-s.age/0.13)
+            let inner=s.b+(s.a-s.b)*fade
+            vertices.append(SCNVector3(inner.x,inner.y,inner.z))
+            vertices.append(SCNVector3(s.b.x,s.b.y,s.b.z))
+            if i>0 {
+                let k=UInt16(i*2)
+                indices.append(contentsOf:[k-2,k-1,k,k-1,k+1,k])
+            }
+        }
+        let source=SCNGeometrySource(vertices:vertices)
+        let element=SCNGeometryElement(indices:indices,primitiveType:.triangles)
+        let geometry=SCNGeometry(sources:[source],elements:[element])
+        geometry.materials=[material]
+        node.geometry=geometry;node.isHidden=false
     }
 }
