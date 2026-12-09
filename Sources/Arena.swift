@@ -50,6 +50,12 @@ final class ArenaController: UIViewController {
     var footDistance:Float=0, enemyFootDistance:Float=0
     var arenaMode:ArenaMode = .duel
     var menuOpen=false
+    var roundIntro:Float=3
+    var lastIntroNumber=0
+    let introPanel=UIView()
+    let introNumber=UILabel()
+    let introCaption=UILabel()
+    var combatReady:Bool {!ended && !menuOpen && !appSuspended && roundIntro<=0}
     var appSuspended=false
     var pendingDodge:Float=0
     var guardRequested=false
@@ -147,6 +153,7 @@ final class ArenaController: UIViewController {
         scene.rootNode.addChildNode(camera);game.pointOfView=camera;camera.position=v(0,5,11)
         camera.look(at:v(0,1,1))
         makeHUD()
+        configureRoundIntro()
         targetMarker.isHidden=true
         targetMarker.isUserInteractionEnabled=false
         view.addSubview(targetMarker)
@@ -328,6 +335,42 @@ final class ArenaController: UIViewController {
             n.scale=v(0.78+0.06*sin(t),1.35+0.20*sin(t*1.7),0.78+0.05*cos(t))
             n.position.y=0.83+0.025*sin(t*1.3)
             n.opacity=CGFloat(0.83+0.14*sin(t))
+        }
+    }
+    func configureRoundIntro() {
+        introPanel.translatesAutoresizingMaskIntoConstraints=false
+        introPanel.isUserInteractionEnabled=false
+        introPanel.backgroundColor=UIColor(red:0.035,green:0.05,blue:0.09,alpha:0.88)
+        introPanel.layer.cornerRadius=14;introPanel.layer.borderWidth=1
+        introPanel.layer.borderColor=gold.withAlphaComponent(0.65).cgColor
+        introNumber.translatesAutoresizingMaskIntoConstraints=false
+        introNumber.textAlignment = .center
+        introNumber.font = .monospacedDigitSystemFont(ofSize:44,weight:.heavy)
+        introNumber.textColor=gold
+        introCaption.translatesAutoresizingMaskIntoConstraints=false
+        introCaption.textAlignment = .center
+        introCaption.font = .systemFont(ofSize:11,weight:.semibold)
+        introCaption.textColor = .white
+        introPanel.addSubview(introNumber);introPanel.addSubview(introCaption)
+        view.addSubview(introPanel)
+        NSLayoutConstraint.activate([
+            introPanel.centerXAnchor.constraint(equalTo:view.safeAreaLayoutGuide.centerXAnchor),
+            introPanel.centerYAnchor.constraint(equalTo:view.safeAreaLayoutGuide.centerYAnchor,constant:-8),
+            introPanel.widthAnchor.constraint(equalToConstant:206),
+            introPanel.heightAnchor.constraint(equalToConstant:92),
+            introNumber.topAnchor.constraint(equalTo:introPanel.topAnchor,constant:6),
+            introNumber.centerXAnchor.constraint(equalTo:introPanel.centerXAnchor),
+            introCaption.bottomAnchor.constraint(equalTo:introPanel.bottomAnchor,constant:-11),
+            introCaption.leadingAnchor.constraint(equalTo:introPanel.leadingAnchor,constant:6),
+            introCaption.trailingAnchor.constraint(equalTo:introPanel.trailingAnchor,constant:-6)
+        ])
+        refreshRoundIntro()
+    }
+    func refreshRoundIntro() {
+        introPanel.isHidden=roundIntro<=0 || menuOpen || ended
+        if !introPanel.isHidden {
+            introNumber.text=String(max(1,Int(ceil(roundIntro))))
+            introCaption.text="PREPARATI  ·  "+challenge.title.uppercased()
         }
     }
     func makeHUD() {
@@ -610,7 +653,7 @@ final class ArenaController: UIViewController {
         g.setTranslation(.zero,in:game)
     }
     @objc func attackPressed(){
-        guard !ended && !menuOpen && !appSuspended && dodgeTime<=0 && playerStun<=0 && (!guardHeld || counterWindow>0) else{return}
+        guard combatReady && dodgeTime<=0 && playerStun<=0 && (!guardHeld || counterWindow>0) else{return}
         if attackTime>0 { if attackTime<attackDuration*0.52 {attackBuffered=true};return }
         if comboGrace<=0 {combo=0}
         guard stamina>=attackCost else{return}
@@ -632,7 +675,7 @@ final class ArenaController: UIViewController {
         feedback.impactOccurred()
     }
     @objc func dodgePressed(){
-        guard !ended && !menuOpen && !appSuspended && stamina>=22 else{return}
+        guard combatReady && stamina>=22 else{return}
         if playerStun>0 || dodgeTime>0 {
             pendingDodge=0.16;return
         }
@@ -649,12 +692,12 @@ final class ArenaController: UIViewController {
         invulnerable=0;stamina-=22;staminaDelay=0.72;duelStats.dodges+=1;feedback.impactOccurred();arenaAudio.play(.dash,volume:0.65)
     }
     @objc func guardOn(){
-        guard !ended && !menuOpen && !appSuspended else{return}
+        guard combatReady else{return}
         guardRequested=true
         activateGuardIfReady()
     }
     func activateGuardIfReady() {
-        if guardRequested && !ended && !menuOpen && playerStun<=0 && !guardHeld && stamina>=8 && dodgeTime<=0 && attackTime<=0 {
+        if guardRequested && combatReady && playerStun<=0 && !guardHeld && stamina>=8 && dodgeTime<=0 && attackTime<=0 {
             guardHeld=true;guardAge=0;feedback.impactOccurred()
         }
     }
@@ -662,6 +705,7 @@ final class ArenaController: UIViewController {
     @objc func resetPressed(){
         resultOverlay?.removeFromSuperview();resultOverlay=nil
         duelStats=DuelStats();joystick = .zero;phase=0;footDistance=0;enemyFootDistance=0
+        roundIntro=arenaMode == .duel ? 3:0;lastIntroNumber=0
         counterWindow=0;counterStrike=false;playerStun=0;counterHint.isHidden=true
         pendingDodge=0;guardRequested=false;frameAccumulator=0;previous=0
         arenaAudio.stopEffects()
@@ -836,7 +880,24 @@ final class ArenaController: UIViewController {
             frameSampleTime=0;frameSampleCount=0
         }
         effectTick(realDT)
-        if !ended && !menuOpen {duelStats.elapsed+=realDT}
+        if roundIntro>0 && !menuOpen && !ended {
+            let number=max(1,Int(ceil(roundIntro)))
+            if number != lastIntroNumber {
+                lastIntroNumber=number
+                arenaAudio.play(.step,volume:0.35)
+            }
+            roundIntro=max(0,roundIntro-realDT)
+            if roundIntro<=0 {
+                frameAccumulator=0
+                notice("COMBATTI",color:gold)
+                arenaAudio.play(.parry,volume:0.35)
+            }
+            refreshRoundIntro()
+            renderHUD(link,realDT:realDT)
+            return
+        }
+        refreshRoundIntro()
+        if combatReady {duelStats.elapsed+=realDT}
         if menuOpen || ended {frameAccumulator=0}
         else {frameAccumulator=min(0.10,frameAccumulator+Double(realDT))}
         // A 60 Hz simulation is independent of 30/60 Hz display refresh.
@@ -1141,14 +1202,18 @@ final class ArenaController: UIViewController {
             counterHint.text=String(format:"RIPOSTA DISPONIBILE  %.1fs",counterWindow)
             counterHint.alpha=CGFloat(min(1,counterWindow/0.25))
         }
-        attackButton?.refresh(attackTime/attackDuration,ready:!ended && playerStun<=0 && stamina>=attackCost && dodgeTime<=0 && (!guardHeld || counterWindow>0),active:attackTime>0 || counterWindow>0)
-        dodgeButton?.refresh(dodgeTime/dodgeDuration,ready:!ended && playerStun<=0 && stamina>=22,active:dodgeTime>0)
-        guardButton?.refresh(0,ready:!ended && playerStun<=0 && stamina>=8 && dodgeTime<=0 && attackTime<=0,active:guardHeld)
+        attackButton?.refresh(attackTime/attackDuration,ready:combatReady && playerStun<=0 && stamina>=attackCost && dodgeTime<=0 && (!guardHeld || counterWindow>0),active:attackTime>0 || counterWindow>0)
+        dodgeButton?.refresh(dodgeTime/dodgeDuration,ready:combatReady && playerStun<=0 && stamina>=22,active:dodgeTime>0)
+        guardButton?.refresh(0,ready:combatReady && playerStun<=0 && stamina>=8 && dodgeTime<=0 && attackTime<=0,active:guardHeld)
         playerVitals.refresh(health:hp,stamina:stamina,dt:realDT)
         enemyVitals.refresh(health:foeHP,stamina:0,dt:realDT)
         poiseBar.isHidden=arenaMode == .dummy || ended
         poiseBar.progressTintColor=enemyStagger>0 ? counterTint:(enemyPhaseTwo ? UIColor(red:1,green:0.40,blue:0.20,alpha:1):gold)
         poiseBar.setProgress(enemyStagger>0 ? 0:enemyPoise/100,animated:false)
+    }
+    @objc func resultMenuPressed() {
+        resetPressed()
+        openArenaMenu()
     }
     func showDuelResult(victory:Bool) {
         guard arenaMode == .duel && resultOverlay==nil else{return}
@@ -1198,8 +1263,21 @@ final class ArenaController: UIViewController {
         retry.backgroundColor=UIColor(red:0.29,green:0.22,blue:0.12,alpha:1)
         retry.layer.cornerRadius=8;retry.layer.borderWidth=1;retry.layer.borderColor=gold.cgColor
         retry.addTarget(self,action:#selector(resetPressed),for:.touchUpInside)
-        stack.addArrangedSubview(retry)
+        let menu=UIButton(type:.system)
+        menu.setTitle("MENU",for:.normal)
+        menu.setTitleColor(gold,for:.normal)
+        menu.titleLabel?.font = .systemFont(ofSize:13,weight:.bold)
+        menu.layer.cornerRadius=8;menu.layer.borderWidth=1
+        menu.layer.borderColor=gold.withAlphaComponent(0.5).cgColor
+        menu.addTarget(self,action:#selector(resultMenuPressed),for:.touchUpInside)
+        let actions=UIStackView(arrangedSubviews:[retry,menu])
+        actions.axis = .horizontal;actions.spacing=8
+        actions.distribution = .fillProportionally
+        stack.addArrangedSubview(actions)
         let safe=overlay.safeAreaLayoutGuide
+        let preferredWidth=card.widthAnchor.constraint(equalToConstant:340)
+        preferredWidth.priority = .defaultHigh
+        preferredWidth.isActive=true
         NSLayoutConstraint.activate([
             overlay.leadingAnchor.constraint(equalTo:view.leadingAnchor),
             overlay.trailingAnchor.constraint(equalTo:view.trailingAnchor),
@@ -1209,12 +1287,14 @@ final class ArenaController: UIViewController {
             card.centerYAnchor.constraint(equalTo:safe.centerYAnchor),
             card.widthAnchor.constraint(lessThanOrEqualToConstant:340),
             card.widthAnchor.constraint(lessThanOrEqualTo:safe.widthAnchor,constant:-24),
-            card.widthAnchor.constraint(greaterThanOrEqualToConstant:250),
+            card.topAnchor.constraint(greaterThanOrEqualTo:safe.topAnchor,constant:4),
+            card.bottomAnchor.constraint(lessThanOrEqualTo:safe.bottomAnchor,constant:-4),
             stack.leadingAnchor.constraint(equalTo:card.leadingAnchor,constant:16),
             stack.trailingAnchor.constraint(equalTo:card.trailingAnchor,constant:-16),
             stack.topAnchor.constraint(equalTo:card.topAnchor,constant:14),
             stack.bottomAnchor.constraint(equalTo:card.bottomAnchor,constant:-14),
-            retry.heightAnchor.constraint(equalToConstant:38)
+            actions.heightAnchor.constraint(equalToConstant:38),
+            menu.widthAnchor.constraint(greaterThanOrEqualToConstant:70)
         ])
         overlay.alpha=0
         UIView.animate(withDuration:0.28,delay:0.35,options:[.allowUserInteraction],animations:{overlay.alpha=1},completion:nil)
