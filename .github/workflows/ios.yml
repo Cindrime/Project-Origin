@@ -1,5 +1,5 @@
 name: Build unsigned iOS arena
-run-name: Arena - iteration 19 - Prove della Soglia
+run-name: Arena - retry - Swift compiler fix and iteration 20
 on:
   workflow_dispatch:
   push:
