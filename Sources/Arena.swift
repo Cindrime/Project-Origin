@@ -33,6 +33,9 @@ final class ArenaController: UIViewController {
     let playerTrail=BladeRibbon(tint:UIColor(red:1,green:0.80,blue:0.43,alpha:1))
     let enemyTrail=BladeRibbon(tint:UIColor(red:1,green:0.35,blue:0.28,alpha:1))
     var sparks:[ArenaSpark]=[]
+    var duelStats=DuelStats()
+    var resultOverlay:UIView?
+    let recordKey="origin.ashenThreshold.bestScore.v1"
     var ambientClock:Float=0
     var ambientEmbers:[SCNNode]=[]
     var brazierFlames:[SCNNode]=[]
@@ -294,11 +297,6 @@ final class ArenaController: UIViewController {
         combatNotice.textColor=gold;combatNotice.alpha=0
         combatNotice.isUserInteractionEnabled=false
         view.addSubview(combatNotice)
-        NSLayoutConstraint.activate([
-            combatNotice.centerXAnchor.constraint(equalTo:view.safeAreaLayoutGuide.centerXAnchor),
-            combatNotice.topAnchor.constraint(equalTo:enemyStatus.bottomAnchor,constant:4),
-            combatNotice.widthAnchor.constraint(lessThanOrEqualTo:view.safeAreaLayoutGuide.widthAnchor, multiplier:0.55)
-        ])
         enemyStatus.translatesAutoresizingMaskIntoConstraints=false
         enemyStatus.font = .systemFont(ofSize:12,weight:.semibold)
         enemyStatus.textColor=UIColor(white:0.88,alpha:1)
@@ -306,6 +304,11 @@ final class ArenaController: UIViewController {
         enemyStatus.text="SENTINELLA  •  OSSERVA"
         enemyStatus.isUserInteractionEnabled=false
         view.addSubview(enemyStatus)
+        NSLayoutConstraint.activate([
+            combatNotice.centerXAnchor.constraint(equalTo:view.safeAreaLayoutGuide.centerXAnchor),
+            combatNotice.topAnchor.constraint(equalTo:enemyStatus.bottomAnchor,constant:4),
+            combatNotice.widthAnchor.constraint(lessThanOrEqualTo:view.safeAreaLayoutGuide.widthAnchor, multiplier:0.55)
+        ])
         NSLayoutConstraint.activate([
             enemyStatus.centerXAnchor.constraint(equalTo:hint.centerXAnchor),
             enemyStatus.topAnchor.constraint(equalTo:enemyVitals.bottomAnchor,constant:4),
@@ -378,7 +381,7 @@ final class ArenaController: UIViewController {
         if targetLocked || (hypot(ex,ez)<2.7 && abs(difference)<0.62) {heading=targetHeading}
         playerMove=combo==2 ? .thrust:.slash
         attackHeading=heading;attackTime=attackDuration
-        stamina-=attackCost;staminaDelay=0.62;hitDone=false;playerBlade=nil;comboGrace=0
+        stamina-=attackCost;staminaDelay=0.62;hitDone=false;playerBlade=nil;comboGrace=0;duelStats.swings+=1
         feedback.impactOccurred()
     }
     @objc func dodgePressed(){
@@ -392,7 +395,7 @@ final class ArenaController: UIViewController {
             heading=atan2(-dodgeX,-dodgeZ)
         } else {dodgeX=sin(heading);dodgeZ=cos(heading)}
         vx=0;vz=0;dodgeElapsed=0;dodgeTime=dodgeDuration
-        invulnerable=0;stamina-=22;staminaDelay=0.72;feedback.impactOccurred()
+        invulnerable=0;stamina-=22;staminaDelay=0.72;duelStats.dodges+=1;feedback.impactOccurred()
     }
     @objc func guardOn(){
         if !ended && !guardHeld && stamina>=8 && dodgeTime<=0 && attackTime<=0 {
@@ -400,7 +403,10 @@ final class ArenaController: UIViewController {
         }
     }
     @objc func guardOff(){guardHeld=false;guardAge=99}
-    @objc func resetPressed(){hp=100;foeHP=100;stamina=100;ended=false;attackTime=0;dodgeTime=0;enemyAttack=1.5;invulnerable=0;player.position=v(0,0,3);enemy.position=v(0,0,-3);player.opacity=1;enemy.opacity=1;player.eulerAngles=v(0,0,0);enemy.eulerAngles=v(0,.pi,0);heading=0;vx=0;vz=0;stride=0;guardHeld=false;attackBuffered=false;combo=0;comboGrace=0;playerMove = .slash;dodgeElapsed=0;playerRig.resetBlend();enemyRig.resetBlend();enemyPhase=0;enemyGait=0;playerReaction=0;enemyReaction=0;enemySwinging=false;enemyHitDone=false;enemyHeading = .pi;playerBlade=nil;enemyBlade=nil;player.removeAllActions();enemy.removeAllActions();hint.text="SOGLIA DELLE CENERI";enemyStagger=0;enemyMove = .slash;enemyTurn=0;enemyRecover=0;enemyRecoverTotal=0;enemyOrbitSide=1;targetLocked=false;cameraYaw=0;cameraPitch=0;playerGaitDirection=SIMD2<Float>(0,1);enemyGaitDirection=SIMD2<Float>(0,1);refreshLockButton();enemyStatus.text="SENTINELLA  •  OSSERVA";guardAge=99;staminaDelay=0;impactPause=0;cameraKick=0;combatNoticeTime=0;combatNotice.alpha=0;enemyWarning.isHidden=true;playerTrail.reset();enemyTrail.reset();for spark in sparks {spark.node.removeFromParentNode()};sparks.removeAll()}
+    @objc func resetPressed(){
+        resultOverlay?.removeFromSuperview();resultOverlay=nil
+        duelStats=DuelStats();joystick = .zero;phase=0
+        hp=100;foeHP=100;stamina=100;ended=false;attackTime=0;dodgeTime=0;enemyAttack=1.5;invulnerable=0;player.position=v(0,0,3);enemy.position=v(0,0,-3);player.opacity=1;enemy.opacity=1;player.eulerAngles=v(0,0,0);enemy.eulerAngles=v(0,.pi,0);heading=0;vx=0;vz=0;stride=0;guardHeld=false;attackBuffered=false;combo=0;comboGrace=0;playerMove = .slash;dodgeElapsed=0;playerRig.resetBlend();enemyRig.resetBlend();enemyPhase=0;enemyGait=0;playerReaction=0;enemyReaction=0;enemySwinging=false;enemyHitDone=false;enemyHeading = .pi;playerBlade=nil;enemyBlade=nil;player.removeAllActions();enemy.removeAllActions();hint.text="SOGLIA DELLE CENERI";enemyStagger=0;enemyMove = .slash;enemyTurn=0;enemyRecover=0;enemyRecoverTotal=0;enemyOrbitSide=1;targetLocked=false;cameraYaw=0;cameraPitch=0;playerGaitDirection=SIMD2<Float>(0,1);enemyGaitDirection=SIMD2<Float>(0,1);refreshLockButton();enemyStatus.text="SENTINELLA  •  OSSERVA";guardAge=99;staminaDelay=0;impactPause=0;cameraKick=0;combatNoticeTime=0;combatNotice.alpha=0;enemyWarning.isHidden=true;playerTrail.reset();enemyTrail.reset();for spark in sparks {spark.node.removeFromParentNode()};sparks.removeAll()}
     func distance()->Float { hypot(player.position.x-enemy.position.x,player.position.z-enemy.position.z) }
     func clamp(_ n:SCNNode){let r=hypot(n.position.x,n.position.z);if r>10.9{n.position.x *= 10.9/r;n.position.z *= 10.9/r}}
     func moveBody(_ node:SCNNode, dx:Float, dz:Float, other:SCNNode) {
@@ -530,6 +536,7 @@ final class ArenaController: UIViewController {
     @objc func tick(_ link:CADisplayLink) {
         let realDT=Float(previous==0 ? 1.0/60 : min(0.05,max(0,link.timestamp-previous)));previous=link.timestamp
         effectTick(realDT)
+        if !ended {duelStats.elapsed+=realDT}
         let frozen=min(realDT,impactPause);impactPause=max(0,impactPause-realDT)
         let dt=realDT-frozen
         if !ended && dt>0.00001 {
@@ -654,7 +661,10 @@ final class ArenaController: UIViewController {
                 if !hitDone, let window=contactSlice(old:oldAP,new:ap,start:playerMove.activeStart,end:playerMove.activeEnd),
                    let point=bladeContact(blade,previous:playerBlade,target:enemyRig,oldSpheres:oldEnemyHurt,window:window) {
                     let damage=attackDamage
-                    hitDone=true;foeHP=max(0,foeHP-damage);enemyReaction=1;feedback.impactOccurred()
+                    hitDone=true
+                    duelStats.hits+=1;duelStats.damageDealt+=min(foeHP,damage)
+                    if playerMove == .thrust {duelStats.finishers+=1}
+                    foeHP=max(0,foeHP-damage);enemyReaction=1;feedback.impactOccurred()
                     impact(at:point,color:gold,strong:playerMove == .thrust)
                     notice((playerMove == .thrust ? "FINALE COMBO":"COLPO")+"  ·  \(Int(damage))",color:gold)
                     let ax=enemy.position.x-player.position.x,az=enemy.position.z-player.position.z
@@ -673,12 +683,14 @@ final class ArenaController: UIViewController {
                    let point=bladeContact(blade,previous:enemyBlade,target:playerRig,oldSpheres:oldPlayerHurt,window:window) {
                     enemyHitDone=true
                     if invulnerable>0 {
+                        duelStats.perfectDodges+=1
                         notice("SCHIVATA PERFETTA",color:UIColor(red:0.55,green:0.87,blue:1,alpha:1))
                     } else {
                         let ax=enemy.position.x-player.position.x,az=enemy.position.z-player.position.z
                         let facing=(-sin(player.eulerAngles.y)*ax-cos(player.eulerAngles.y)*az)/max(0.01,hypot(ax,az))
                         let blocked=guardHeld && stamina>=8 && facing>0.35
                         if blocked && guardAge<=0.19 {
+                            duelStats.perfectParries+=1
                             stamina=min(100,stamina+10);staminaDelay=0.2
                             enemyStagger=0.95;enemyReaction=1;recoverEnemy(true)
                             enemyWarning.isHidden=true;enemyTrail.reset()
@@ -688,16 +700,19 @@ final class ArenaController: UIViewController {
                         } else if blocked {
                             let cost=enemyMove.guardCost
                             if stamina>=cost {
+                                duelStats.blocks+=1;duelStats.damageTaken+=min(hp,enemyMove.chip)
                                 stamina-=cost;staminaDelay=0.55;hp=max(0,hp-enemyMove.chip);playerReaction=0.28
                                 impact(at:point,color:gold,strong:false)
                                 notice("PARATA",color:gold)
                             } else {
                                 stamina=0;staminaDelay=1.0;guardHeld=false;guardAge=99
+                                duelStats.guardBreaks+=1;duelStats.damageTaken+=min(hp,enemyMove.damage*0.65)
                                 hp=max(0,hp-enemyMove.damage*0.65);playerReaction=1
                                 impact(at:point,color:enemyMove.color,strong:true)
                                 notice("GUARDIA SPEZZATA",color:enemyMove.color)
                             }
                         } else {
+                            duelStats.damageTaken+=min(hp,enemyMove.damage);playerReaction=1
                             hp=max(0,hp-enemyMove.damage);playerReaction=1
                             impact(at:point,color:enemyMove.color,strong:enemyMove == .heavy)
                         }
@@ -710,6 +725,7 @@ final class ArenaController: UIViewController {
                 ended=true;targetMarker.isHidden=true;enemyStatus.text="";enemyWarning.isHidden=true;playerTrail.reset();enemyTrail.reset();hint.text=foeHP<=0 ? "VITTORIA — ↻ per riprovare":"SCONFITTA — ↻ per riprovare"
                 let dead=foeHP<=0 ? enemy:player
                 dead.runAction(.rotateTo(x:CGFloat.pi/2,y:CGFloat(dead.eulerAngles.y),z:0,duration:0.45))
+                showDuelResult(victory:foeHP<=0 && hp>0)
             }
         }
         let locked=targetLocked && !ended
@@ -737,6 +753,71 @@ final class ArenaController: UIViewController {
         guardButton?.refresh(0,ready:!ended && stamina>=8 && dodgeTime<=0 && attackTime<=0,active:guardHeld)
         playerVitals.refresh(health:hp,stamina:stamina,dt:realDT)
         enemyVitals.refresh(health:foeHP,stamina:0,dt:realDT)
+    }
+    func showDuelResult(victory:Bool) {
+        guard resultOverlay==nil else{return}
+        let score=duelStats.score(victory:victory,health:hp)
+        let previousBest=max(0,UserDefaults.standard.integer(forKey:recordKey))
+        let newRecord=victory && score>previousBest
+        if newRecord {UserDefaults.standard.set(score,forKey:recordKey)}
+        let overlay=UIView()
+        overlay.backgroundColor=UIColor.black.withAlphaComponent(0.58)
+        overlay.translatesAutoresizingMaskIntoConstraints=false
+        view.addSubview(overlay);resultOverlay=overlay
+        let card=UIView()
+        card.translatesAutoresizingMaskIntoConstraints=false
+        card.backgroundColor=UIColor(red:0.045,green:0.06,blue:0.095,alpha:0.98)
+        card.layer.cornerRadius=16;card.layer.borderWidth=1.2
+        card.layer.borderColor=gold.withAlphaComponent(0.7).cgColor
+        overlay.addSubview(card)
+        let stack=UIStackView()
+        stack.axis = .vertical;stack.spacing=7;stack.alignment = .fill
+        stack.translatesAutoresizingMaskIntoConstraints=false;card.addSubview(stack)
+        func line(_ value:String,_ size:CGFloat,_ color:UIColor,_ bold:Bool=false)->UILabel {
+            let l=UILabel();l.text=value;l.textColor=color;l.textAlignment = .center
+            l.font = .systemFont(ofSize:size,weight:bold ? .bold:.medium)
+            l.adjustsFontSizeToFitWidth=true;l.minimumScaleFactor=0.68
+            return l
+        }
+        let rank=duelStats.rank(victory:victory,health:hp)
+        stack.addArrangedSubview(line(victory ? "SENTINELLA SCONFITTA":"IL VIANDANTE È CADUTO",17,gold,true))
+        stack.addArrangedSubview(line(rank+"  ·  "+String(score)+" PUNTI",25,.white,true))
+        let total=max(0,Int(duelStats.elapsed.rounded(.down)))
+        let clock=String(format:"%02d:%02d",total/60,total%60)
+        let accuracy=Int((duelStats.accuracy*100).rounded())
+        stack.addArrangedSubview(line("Tempo "+clock+"   |   Precisione "+String(accuracy)+"%",13,.white))
+        stack.addArrangedSubview(line("Colpi "+String(duelStats.hits)+"/"+String(duelStats.swings)+"   |   Combo finali "+String(duelStats.finishers),13,.white))
+        stack.addArrangedSubview(line("Parate perfette "+String(duelStats.perfectParries)+"   |   Schivate perfette "+String(duelStats.perfectDodges),12,UIColor(red:0.65,green:0.85,blue:1,alpha:1)))
+        stack.addArrangedSubview(line("Danni subiti "+String(Int(duelStats.damageTaken.rounded()))+"   |   Vita "+String(Int(hp.rounded())),12,.white))
+        stack.addArrangedSubview(line(newRecord ? "NUOVO RECORD LOCALE":"Record vittoria: "+String(max(previousBest,victory ? score:0)),11,gold,true))
+        let retry=UIButton(type:.system)
+        retry.setTitle("AFFRONTA DI NUOVO",for:.normal)
+        retry.setTitleColor(.white,for:.normal)
+        retry.titleLabel?.font = .systemFont(ofSize:14,weight:.heavy)
+        retry.backgroundColor=UIColor(red:0.29,green:0.22,blue:0.12,alpha:1)
+        retry.layer.cornerRadius=8;retry.layer.borderWidth=1;retry.layer.borderColor=gold.cgColor
+        retry.addTarget(self,action:#selector(resetPressed),for:.touchUpInside)
+        stack.addArrangedSubview(retry)
+        let safe=overlay.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            overlay.leadingAnchor.constraint(equalTo:view.leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo:view.trailingAnchor),
+            overlay.topAnchor.constraint(equalTo:view.topAnchor),
+            overlay.bottomAnchor.constraint(equalTo:view.bottomAnchor),
+            card.centerXAnchor.constraint(equalTo:safe.centerXAnchor),
+            card.centerYAnchor.constraint(equalTo:safe.centerYAnchor),
+            card.widthAnchor.constraint(lessThanOrEqualToConstant:340),
+            card.widthAnchor.constraint(lessThanOrEqualTo:safe.widthAnchor,constant:-24),
+            card.widthAnchor.constraint(greaterThanOrEqualToConstant:250),
+            stack.leadingAnchor.constraint(equalTo:card.leadingAnchor,constant:16),
+            stack.trailingAnchor.constraint(equalTo:card.trailingAnchor,constant:-16),
+            stack.topAnchor.constraint(equalTo:card.topAnchor,constant:14),
+            stack.bottomAnchor.constraint(equalTo:card.bottomAnchor,constant:-14),
+            retry.heightAnchor.constraint(equalToConstant:38)
+        ])
+        overlay.alpha=0
+        UIView.animate(withDuration:0.28,delay:0.35,options:[.allowUserInteraction],animations:{overlay.alpha=1},completion:nil)
+        UIAccessibility.post(notification:.screenChanged,argument:stack.arrangedSubviews.first)
     }
     func smooth(_ value:Float)->Float {let t=max(0,min(1,value));return t*t*(3-2*t)}
     func flash(_ n:SCNNode){n.runAction(.sequence([.fadeOpacity(to:0.35,duration:0.07),.fadeOpacity(to:1,duration:0.12)]))}
@@ -1304,5 +1385,30 @@ final class ArenaFloorMesh {
         let triangles=SCNGeometryElement(indices:indices,primitiveType:.triangles)
         let g=SCNGeometry(sources:[positions,normalSource],elements:[triangles]);g.materials=[material]
         return g
+    }
+}
+
+
+// Records are local to the device; no account, network or analytics required.
+struct DuelStats {
+    var elapsed:Float=0,damageTaken:Float=0,damageDealt:Float=0
+    var swings=0,hits=0,finishers=0,dodges=0
+    var perfectDodges=0,perfectParries=0,blocks=0,guardBreaks=0
+    var accuracy:Float {swings>0 ? min(1,Float(hits)/Float(swings)):0}
+    func score(victory:Bool,health:Float)->Int {
+        let survival=victory ? Int(max(0,min(100,health))*3):0
+        let timeBonus=victory ? Int(max(0,240-elapsed*3)):0
+        let defense=min(250,perfectParries*30+perfectDodges*25)
+        let precision=Int(accuracy*180)
+        let offense=Int(min(100,max(0,damageDealt))*2)
+        return max(0,(victory ? 300:0)+survival+timeBonus+defense+precision+offense+min(60,finishers*20)-guardBreaks*25)
+    }
+    func rank(victory:Bool,health:Float)->String {
+        guard victory else{return "RANGO D"}
+        let n=score(victory:victory,health:health)
+        if n>=1050 && health>=65{return "RANGO S"}
+        if n>=850{return "RANGO A"}
+        if n>=650{return "RANGO B"}
+        return "RANGO C"
     }
 }
