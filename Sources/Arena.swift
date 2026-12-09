@@ -1,6 +1,7 @@
 import UIKit
 import SceneKit
 import simd
+import AVFoundation
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -33,6 +34,9 @@ final class ArenaController: UIViewController {
     let playerTrail=BladeRibbon(tint:UIColor(red:1,green:0.80,blue:0.43,alpha:1))
     let enemyTrail=BladeRibbon(tint:UIColor(red:1,green:0.35,blue:0.28,alpha:1))
     var sparks:[ArenaSpark]=[]
+    let arenaAudio=ArenaAudio()
+    var soundButton:UIButton?
+    var footDistance:Float=0, enemyFootDistance:Float=0
     var duelStats=DuelStats()
     var resultOverlay:UIView?
     let recordKey="origin.ashenThreshold.bestScore.v1"
@@ -115,6 +119,8 @@ final class ArenaController: UIViewController {
         view.addSubview(targetMarker)
         targetMarker.bounds=CGRect(x:0,y:0,width:32,height:32)
         configureCombatEffects()
+        arenaAudio.prepare()
+        refreshSoundButton()
         display=CADisplayLink(target:self,selector:#selector(tick(_:)));display?.add(to:.main,forMode:.common)
     }
     func buildWorld() {
@@ -323,6 +329,9 @@ final class ArenaController: UIViewController {
         lock.tintColor=UIColor(white:0.88,alpha:1)
         lock.accessibilityLabel="Aggancia bersaglio"
         lockButton=lock
+        let sound=button("",#selector(toggleSound))
+        soundButton=sound
+        refreshSoundButton()
         attackButton=attack;dodgeButton=dodge;guardButton=block
         for control in [attack,dodge,block] {
             control.translatesAutoresizingMaskIntoConstraints=false
@@ -337,6 +346,7 @@ final class ArenaController: UIViewController {
         NSLayoutConstraint.activate([
             playerVitals.leadingAnchor.constraint(equalTo:safe.leadingAnchor,constant:12),playerVitals.topAnchor.constraint(equalTo:safe.topAnchor,constant:8),playerVitals.widthAnchor.constraint(equalToConstant:172),playerVitals.heightAnchor.constraint(equalToConstant:64),
             enemyVitals.centerXAnchor.constraint(equalTo:safe.centerXAnchor),enemyVitals.topAnchor.constraint(equalTo:hint.bottomAnchor,constant:3),enemyVitals.widthAnchor.constraint(equalToConstant:164),enemyVitals.heightAnchor.constraint(equalToConstant:35),
+            sound.trailingAnchor.constraint(equalTo:lock.leadingAnchor,constant:-8),sound.centerYAnchor.constraint(equalTo:reset.centerYAnchor),sound.widthAnchor.constraint(equalToConstant:44),sound.heightAnchor.constraint(equalToConstant:44),
             lock.trailingAnchor.constraint(equalTo:reset.leadingAnchor,constant:-8),lock.centerYAnchor.constraint(equalTo:reset.centerYAnchor),lock.widthAnchor.constraint(equalToConstant:44),lock.heightAnchor.constraint(equalToConstant:44),
             hint.centerXAnchor.constraint(equalTo:safe.centerXAnchor),hint.topAnchor.constraint(equalTo:safe.topAnchor,constant:12),
             stick.leadingAnchor.constraint(equalTo:safe.leadingAnchor,constant:20),stick.bottomAnchor.constraint(equalTo:safe.bottomAnchor,constant:-14),stick.widthAnchor.constraint(equalToConstant:130),stick.heightAnchor.constraint(equalToConstant:130),
@@ -352,6 +362,23 @@ final class ArenaController: UIViewController {
         b.titleLabel?.font = .systemFont(ofSize:13,weight:.bold);b.backgroundColor=UIColor(red:0.12,green:0.15,blue:0.27,alpha:0.85)
         b.layer.cornerRadius=22;b.layer.borderWidth=1;b.layer.borderColor=gold.cgColor;b.translatesAutoresizingMaskIntoConstraints=false
         if let action=action { b.addTarget(self,action:action,for:.touchUpInside) };view.addSubview(b);return b
+    }
+    @objc func toggleSound() {
+        arenaAudio.muted.toggle()
+        refreshSoundButton()
+        if !arenaAudio.muted {arenaAudio.play(.parry,volume:0.22)}
+    }
+    func refreshSoundButton() {
+        let name=arenaAudio.muted ? "speaker.slash.fill":"speaker.wave.2.fill"
+        soundButton?.setImage(UIImage(systemName:name,withConfiguration:UIImage.SymbolConfiguration(pointSize:18,weight:.medium)),for:.normal)
+        soundButton?.tintColor=arenaAudio.muted ? UIColor(white:0.55,alpha:1):gold
+        soundButton?.accessibilityLabel=arenaAudio.muted ? "Attiva audio":"Disattiva audio"
+    }
+    func playEnemySound(_ sound:ArenaAudio.Cue,volume:Float=1) {
+        let d=distance()
+        let x=enemy.position.x-player.position.x,z=enemy.position.z-player.position.z
+        let pan=max(-0.75,min(0.75,(x*cos(cameraYaw)-z*sin(cameraYaw))/6))
+        arenaAudio.play(sound,volume:volume/(1+0.12*d),pan:pan)
     }
     @objc func toggleTarget() {
         guard !ended else{return}
@@ -395,7 +422,7 @@ final class ArenaController: UIViewController {
             heading=atan2(-dodgeX,-dodgeZ)
         } else {dodgeX=sin(heading);dodgeZ=cos(heading)}
         vx=0;vz=0;dodgeElapsed=0;dodgeTime=dodgeDuration
-        invulnerable=0;stamina-=22;staminaDelay=0.72;duelStats.dodges+=1;feedback.impactOccurred()
+        invulnerable=0;stamina-=22;staminaDelay=0.72;duelStats.dodges+=1;feedback.impactOccurred();arenaAudio.play(.dash,volume:0.65)
     }
     @objc func guardOn(){
         if !ended && !guardHeld && stamina>=8 && dodgeTime<=0 && attackTime<=0 {
@@ -405,7 +432,8 @@ final class ArenaController: UIViewController {
     @objc func guardOff(){guardHeld=false;guardAge=99}
     @objc func resetPressed(){
         resultOverlay?.removeFromSuperview();resultOverlay=nil
-        duelStats=DuelStats();joystick = .zero;phase=0
+        duelStats=DuelStats();joystick = .zero;phase=0;footDistance=0;enemyFootDistance=0
+        arenaAudio.stopEffects()
         hp=100;foeHP=100;stamina=100;ended=false;attackTime=0;dodgeTime=0;enemyAttack=1.5;invulnerable=0;player.position=v(0,0,3);enemy.position=v(0,0,-3);player.opacity=1;enemy.opacity=1;player.eulerAngles=v(0,0,0);enemy.eulerAngles=v(0,.pi,0);heading=0;vx=0;vz=0;stride=0;guardHeld=false;attackBuffered=false;combo=0;comboGrace=0;playerMove = .slash;dodgeElapsed=0;playerRig.resetBlend();enemyRig.resetBlend();enemyPhase=0;enemyGait=0;playerReaction=0;enemyReaction=0;enemySwinging=false;enemyHitDone=false;enemyHeading = .pi;playerBlade=nil;enemyBlade=nil;player.removeAllActions();enemy.removeAllActions();hint.text="SOGLIA DELLE CENERI";enemyStagger=0;enemyMove = .slash;enemyTurn=0;enemyRecover=0;enemyRecoverTotal=0;enemyOrbitSide=1;targetLocked=false;cameraYaw=0;cameraPitch=0;playerGaitDirection=SIMD2<Float>(0,1);enemyGaitDirection=SIMD2<Float>(0,1);refreshLockButton();enemyStatus.text="SENTINELLA  •  OSSERVA";guardAge=99;staminaDelay=0;impactPause=0;cameraKick=0;combatNoticeTime=0;combatNotice.alpha=0;enemyWarning.isHidden=true;playerTrail.reset();enemyTrail.reset();for spark in sparks {spark.node.removeFromParentNode()};sparks.removeAll()}
     func distance()->Float { hypot(player.position.x-enemy.position.x,player.position.z-enemy.position.z) }
     func clamp(_ n:SCNNode){let r=hypot(n.position.x,n.position.z);if r>10.9{n.position.x *= 10.9/r;n.position.z *= 10.9/r}}
@@ -574,6 +602,7 @@ final class ArenaController: UIViewController {
                 dodgeTime=max(0,dodgeDuration-dodgeElapsed);vx=0;vz=0
                 let flight=max(0,min(1,(dashP-0.18)/0.57))
                 player.position.y=0.23*sin(flight * .pi)
+                if old<0.76 && dashP>=0.76 {arenaAudio.play(.land,volume:0.65)}
                 if dashP>=1 {player.position.y=0}
                 invulnerable=(dashP>=0.18 && dashP<=0.72) ? 0.09:0
             } else {
@@ -588,6 +617,11 @@ final class ArenaController: UIViewController {
             stride+=(gaitTarget-stride)*(1-exp(-dt*13))
             if !dodging && moved>0.0001 {
                 phase += moved/1.20*2 * .pi
+                footDistance+=moved
+                if footDistance>=0.60 && !dodging {
+                    footDistance=footDistance.truncatingRemainder(dividingBy:0.60)
+                    arenaAudio.play(.step,volume:0.28+0.16*stride)
+                }
                 playerGaitDirection=gaitDirection(player,dx:player.position.x-oldX,dz:player.position.z-oldZ,previous:playerGaitDirection,dt:dt)
             }
             if staminaDelay<=0 && !guardHeld {stamina=min(100,stamina+dt*21)}
@@ -632,6 +666,11 @@ final class ArenaController: UIViewController {
             let foeMoved=hypot(enemy.position.x-oldEX,enemy.position.z-oldEZ)
             if foeMoved>0.0001 {
                 enemyPhase += foeMoved/1.20*2 * .pi
+                enemyFootDistance+=foeMoved
+                if enemyFootDistance>=0.60 {
+                    enemyFootDistance=enemyFootDistance.truncatingRemainder(dividingBy:0.60)
+                    playEnemySound(.step,volume:0.30)
+                }
                 enemyGaitDirection=gaitDirection(enemy,dx:enemy.position.x-oldEX,dz:enemy.position.z-oldEZ,previous:enemyGaitDirection,dt:dt)
             }
             enemyGait+=(min(1,foeMoved/max(dt,0.001)/3.5)-enemyGait)*(1-exp(-dt*13))
@@ -642,6 +681,14 @@ final class ArenaController: UIViewController {
             if enemySwinging {enemyAttack=max(0,enemyAttack-dt)}
             let ap=swinging ? 1-attackTime/attackDuration:0
             let ep=enemySwinging ? 1-enemyAttack/enemyMove.duration:0
+            let playerSoundAt=playerMove.activeStart-0.085
+            let enemySoundAt=enemyMove.activeStart-0.085
+            if swinging && oldAP<playerSoundAt && ap>=playerSoundAt {
+                arenaAudio.play(playerMove == .thrust ? .thrust:.slash,volume:0.78)
+            }
+            if enemySwinging && oldEP<enemySoundAt && ep>=enemySoundAt {
+                playEnemySound(enemyMove == .heavy ? .heavy:(enemyMove == .thrust ? .thrust:.slash),volume:0.88)
+            }
             playerReaction=max(0,playerReaction-dt*3.8);enemyReaction=max(0,enemyReaction-dt*3.8)
             playerRig.pose(phase:phase,gait:stride,attack:swinging ? ap:nil,side:combo%2==0 ? 1:-1,dodge:dodging ? dashP:nil,backward:dodgeBackward,guarding:guardHeld,reaction:playerReaction,technique:playerMove,direction:playerGaitDirection,dt:dt)
             enemyRig.pose(phase:enemyPhase,gait:enemyGait,attack:enemySwinging ? ep:nil,side:enemyTurn%2==0 ? -1:1,dodge:nil,backward:false,guarding:false,reaction:max(enemyReaction,min(1,enemyStagger*1.1)),technique:enemyMove,direction:enemyGaitDirection,dt:dt)
@@ -666,6 +713,7 @@ final class ArenaController: UIViewController {
                     if playerMove == .thrust {duelStats.finishers+=1}
                     foeHP=max(0,foeHP-damage);enemyReaction=1;feedback.impactOccurred()
                     impact(at:point,color:gold,strong:playerMove == .thrust)
+                    playEnemySound(.hit,volume:playerMove == .thrust ? 1:0.80)
                     notice((playerMove == .thrust ? "FINALE COMBO":"COLPO")+"  ·  \(Int(damage))",color:gold)
                     let ax=enemy.position.x-player.position.x,az=enemy.position.z-player.position.z
                     let d=max(0.01,hypot(ax,az))
@@ -684,6 +732,7 @@ final class ArenaController: UIViewController {
                     enemyHitDone=true
                     if invulnerable>0 {
                         duelStats.perfectDodges+=1
+                        arenaAudio.play(.evade,volume:0.65)
                         notice("SCHIVATA PERFETTA",color:UIColor(red:0.55,green:0.87,blue:1,alpha:1))
                     } else {
                         let ax=enemy.position.x-player.position.x,az=enemy.position.z-player.position.z
@@ -691,6 +740,7 @@ final class ArenaController: UIViewController {
                         let blocked=guardHeld && stamina>=8 && facing>0.35
                         if blocked && guardAge<=0.19 {
                             duelStats.perfectParries+=1
+                            arenaAudio.play(.parry,volume:0.90)
                             stamina=min(100,stamina+10);staminaDelay=0.2
                             enemyStagger=0.95;enemyReaction=1;recoverEnemy(true)
                             enemyWarning.isHidden=true;enemyTrail.reset()
@@ -700,18 +750,21 @@ final class ArenaController: UIViewController {
                         } else if blocked {
                             let cost=enemyMove.guardCost
                             if stamina>=cost {
+                                arenaAudio.play(.block,volume:0.8)
                                 duelStats.blocks+=1;duelStats.damageTaken+=min(hp,enemyMove.chip)
                                 stamina-=cost;staminaDelay=0.55;hp=max(0,hp-enemyMove.chip);playerReaction=0.28
                                 impact(at:point,color:gold,strong:false)
                                 notice("PARATA",color:gold)
                             } else {
                                 stamina=0;staminaDelay=1.0;guardHeld=false;guardAge=99
+                                arenaAudio.play(.heavy,volume:0.75)
                                 duelStats.guardBreaks+=1;duelStats.damageTaken+=min(hp,enemyMove.damage*0.65)
                                 hp=max(0,hp-enemyMove.damage*0.65);playerReaction=1
                                 impact(at:point,color:enemyMove.color,strong:true)
                                 notice("GUARDIA SPEZZATA",color:enemyMove.color)
                             }
                         } else {
+                            arenaAudio.play(.hit,volume:0.9)
                             duelStats.damageTaken+=min(hp,enemyMove.damage);playerReaction=1
                             hp=max(0,hp-enemyMove.damage);playerReaction=1
                             impact(at:point,color:enemyMove.color,strong:enemyMove == .heavy)
@@ -725,6 +778,7 @@ final class ArenaController: UIViewController {
                 ended=true;targetMarker.isHidden=true;enemyStatus.text="";enemyWarning.isHidden=true;playerTrail.reset();enemyTrail.reset();hint.text=foeHP<=0 ? "VITTORIA — ↻ per riprovare":"SCONFITTA — ↻ per riprovare"
                 let dead=foeHP<=0 ? enemy:player
                 dead.runAction(.rotateTo(x:CGFloat.pi/2,y:CGFloat(dead.eulerAngles.y),z:0,duration:0.45))
+                arenaAudio.play(foeHP<=0 && hp>0 ? .victory:.defeat,volume:0.8)
                 showDuelResult(victory:foeHP<=0 && hp>0)
             }
         }
@@ -1410,5 +1464,118 @@ struct DuelStats {
         if n>=850{return "RANGO A"}
         if n>=650{return "RANGO B"}
         return "RANGO C"
+    }
+}
+
+
+// Original offline sound design. PCM buffers are synthesized once, not during gameplay.
+final class ArenaAudio {
+    enum Cue:CaseIterable {case step,land,dash,slash,thrust,heavy,hit,block,parry,evade,victory,defeat}
+    private var pool:[Cue:[AVAudioPlayer]]=[:]
+    private var prepared=false
+    private let muteKey="origin.audio.muted.v1"
+    var muted:Bool {
+        get {UserDefaults.standard.bool(forKey:muteKey)}
+        set {UserDefaults.standard.set(newValue,forKey:muteKey);if newValue {stopEffects()}}
+    }
+    func prepare(){
+        guard !prepared else{return}
+        prepared=true
+        // Ambient category respects the silent switch and does not interrupt other audio.
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.ambient,mode:.default)
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {return}
+        for cue in Cue.allCases {
+            let wave=Self.synthesize(cue)
+            var voices:[AVAudioPlayer]=[]
+            let count=cue == .step ? 4:2
+            for _ in 0..<count {
+                if let p=try? AVAudioPlayer(data:wave) {
+                    p.prepareToPlay();voices.append(p)
+                }
+            }
+            pool[cue]=voices
+        }
+    }
+    func play(_ cue:Cue,volume:Float=1,pan:Float=0) {
+        guard !muted,let voices=pool[cue],!voices.isEmpty else{return}
+        let p=voices.first(where:{!$0.isPlaying}) ?? voices.min(by:{$0.duration-$0.currentTime<$1.duration-$1.currentTime})!
+        if p.isPlaying {p.stop()}
+        p.currentTime=0;p.volume=max(0,min(1,volume));p.pan=max(-1,min(1,pan));p.play()
+    }
+    func stopEffects(){
+        for voices in pool.values {for p in voices {p.stop();p.currentTime=0}}
+    }
+    static func synthesize(_ cue:Cue)->Data {
+        let rate=22050
+        let duration:Double
+        switch cue {
+        case .step:duration=0.14
+        case .land:duration=0.22
+        case .dash:duration=0.30
+        case .slash:duration=0.25
+        case .thrust:duration=0.21
+        case .heavy:duration=0.42
+        case .hit:duration=0.24
+        case .block:duration=0.39
+        case .parry:duration=0.64
+        case .evade:duration=0.33
+        case .victory:duration=0.95
+        case .defeat:duration=0.70
+        }
+        let count=Int(duration*Double(rate))
+        var bytes=Data();bytes.reserveCapacity(44+count*2)
+        func word(_ value:UInt32,_ size:Int) {
+            for i in 0..<size {bytes.append(UInt8(truncatingIfNeeded:value >> (8*i)))}
+        }
+        func tag(_ s:String){bytes.append(contentsOf:s.utf8)}
+        tag("RIFF");word(UInt32(36+count*2),4);tag("WAVE");tag("fmt ");word(16,4)
+        word(1,2);word(1,2);word(UInt32(rate),4);word(UInt32(rate*2),4);word(2,2);word(16,2)
+        tag("data");word(UInt32(count*2),4)
+        let tau=2*Double.pi
+        var seed:UInt32=0x6E27D18B,low=0.0,mid=0.0,phase=0.0
+        func tone(_ f:Double,_ t:Double)->Double {sin(tau*f*t)}
+        for i in 0..<count {
+            let t=Double(i)/Double(rate),u=t/duration
+            seed=1664525 &* seed &+ 1013904223
+            let n=Double(seed >> 8)/8388607.5-1
+            low+=0.12*(n-low);mid+=0.035*(n-mid)
+            let high=n-low
+            let ramp=min(1,t/0.006)*min(1,(duration-t)/0.025)
+            var x:Double=0
+            switch cue {
+            case .step,.land:
+                let f=cue == .land ? 72.0:105.0
+                x=(0.50*tone(f,t)*exp(-t*28)+0.40*low*exp(-t*18)+0.13*high*exp(-t*42))
+            case .dash,.slash,.thrust:
+                let f=(cue == .dash ? 140.0:240.0)+(cue == .thrust ? 920:620)*u
+                phase+=tau*f/Double(rate)
+                let wind=pow(max(0,sin(Double.pi*u)),1.5)
+                x=wind*(0.54*high+0.37*low+0.10*sin(phase))
+            case .heavy:
+                x=0.48*tone(57,t)*exp(-t*14)+0.34*mid*exp(-t*7)+0.20*high*exp(-t*27)
+            case .hit:
+                x=0.46*tone(95,t)*exp(-t*26)+0.40*low*exp(-t*18)+0.26*high*exp(-t*48)
+            case .block,.parry:
+                let a=cue == .parry ? 1050.0:670.0
+                x=0.37*tone(a,t)*exp(-t*8)+0.24*tone(a*1.72,t)*exp(-t*13)+0.16*tone(a*2.39,t)*exp(-t*21)+0.19*high*exp(-t*40)
+            case .evade:
+                phase+=tau*(420+730*u)/Double(rate)
+                x=(0.28*sin(phase)+0.16*high)*pow(max(0,sin(Double.pi*u)),2)
+            case .victory:
+                let notes:[Double]=[261.63,329.63,392.0,523.25]
+                for (j,f) in notes.enumerated(){
+                    let a=t-Double(j)*0.12
+                    if a>=0 {x+=0.16*(tone(f,a)+0.23*tone(f*2,a))*min(1,a/0.025)*exp(-a*3.0)}
+                }
+            case .defeat:
+                x=(0.24*tone(130.81,t)+0.19*tone(155.56,t)+0.12*tone(98,t))*exp(-t*4.4)
+            }
+            let sample=max(-0.9,min(0.9,x*ramp*0.78))
+            let pcm=Int16((sample*32767).rounded())
+            word(UInt32(UInt16(bitPattern:pcm)),2)
+        }
+        return bytes
     }
 }
